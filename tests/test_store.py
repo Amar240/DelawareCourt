@@ -64,6 +64,7 @@ from ingest.store import (
 DIMENSION = 16
 
 COURTS = ["jp", "ccp", "family", "superior", "supreme", "chancery", "general"]
+SECTIONS = ["help", "aoc", "locations", "childdeath", "publicguardian", "root"]
 TOPICS = ["fees", "proceedings", "changename", "judgments", "landlordtenant", "links"]
 PAGE_TYPES = ["fee_schedule", "glossary", "procedure", "faq", "index", "links", "other"]
 LANGUAGES = ["en", "es"]
@@ -102,6 +103,7 @@ def random_chunk(rng, index):
         title=f"Page {index} \u2013 Delaware Courts",
         heading=rng.choice(HEADINGS),
         court=rng.choice(COURTS),
+        section=rng.choice(SECTIONS),
         topic=rng.choice(TOPICS),
         page_type=rng.choice(PAGE_TYPES),
         language=rng.choice(LANGUAGES),
@@ -154,10 +156,10 @@ def paths(tmp_path, name="store"):
 # --- Shared assertions -------------------------------------------------------
 
 def assert_line_schema(line, where):
-    """A corpus line is exactly the 14 fields of Req 17.2 — no vector (Req 17.1)."""
+    """A corpus line is exactly the published fields of Req 17.2 — no vector (Req 17.1)."""
     assert set(line) == set(CORPUS_FIELDS), (
-        f"{where} has keys {sorted(line)}, expected the 14 corpus fields "
-        f"{sorted(CORPUS_FIELDS)}"
+        f"{where} has keys {sorted(line)}, expected the "
+        f"{len(CORPUS_FIELDS)} corpus fields {sorted(CORPUS_FIELDS)}"
     )
     for key in line:
         lowered = key.lower()

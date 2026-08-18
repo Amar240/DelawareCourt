@@ -1,7 +1,7 @@
 """Persistence: write the row-aligned corpus.jsonl and vectors.npy plus glossary.jsonl, and enforce row alignment on load.
 
 Two artifacts, one ordering. `corpus.jsonl` holds one JSON object per line with
-the 14 `Chunk` fields and no vector (Req 17.1, 17.2); `vectors.npy` holds a 2-D
+the 15 `Chunk` fields and no vector (Req 17.1, 17.2); `vectors.npy` holds a 2-D
 `float32` array where row *i* is the embedding of the chunk on line *i* of the
 corpus (Req 17.3). The row index is the only join key — there is no id column in
 the array, which is why the two files have to be produced from a single filtered
@@ -47,6 +47,7 @@ CORPUS_FIELDS = (
     "title",
     "heading",
     "court",
+    "section",
     "topic",
     "page_type",
     "language",
@@ -62,8 +63,11 @@ CORPUS_FIELDS = (
 VECTOR_DTYPE = np.float32
 
 _CHUNK_FIELD_NAMES = tuple(f.name for f in dataclass_fields(Chunk))
-if set(CORPUS_FIELDS) != set(_CHUNK_FIELD_NAMES):
-    # Loud at import rather than a corpus that quietly lost or gained a column.
+if _CHUNK_FIELD_NAMES != CORPUS_FIELDS:
+    # Loud at import rather than a corpus that quietly lost, gained, or reordered
+    # a column. Order is compared, not just membership: `chunk_to_dict()` builds
+    # each line in CORPUS_FIELDS order, so a divergence would silently change the
+    # published column order of every future corpus.
     raise RuntimeError(
         "Chunk fields {chunk} do not match the corpus schema {corpus}; "
         "update CORPUS_FIELDS in ingest/store.py deliberately.".format(

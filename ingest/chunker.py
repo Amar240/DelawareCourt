@@ -23,7 +23,7 @@ anywhere on a page while exception 1 is allowed only at the end of one.
 
 Two layers: `split_page()` produces `ChunkDraft` objects — text plus the nearest
 preceding heading plus a token count — and `attach_citations()` maps those drafts
-onto the 14-field `Chunk` schema, where a chunk without a `url` or `title` is
+onto the 15-field `Chunk` schema, where a chunk without a `url` or `title` is
 fatal (Req 13.2). `chunk_all()` runs both over every page.
 """
 
@@ -296,7 +296,8 @@ def attach_citations(page: PageRecord, drafts: list[ChunkDraft]) -> list[Chunk]:
       though the id behind it was derived from the assigned one. Pages with no
       rewrite have `canonical_url == url`, so this is a no-op for 59 of the 60.
 
-    `title`, `court`, `topic`, `page_type`, `language`, and `fetched_at` are
+    `title`, `court`, `section`, `topic`, `page_type`, `language`, and
+    `fetched_at` are
     inherited verbatim from the `PageRecord` — the chunker never derives metadata
     of its own, so every chunk of a page agrees with the page and with every
     other chunk. `heading` comes from the draft (the nearest preceding heading,
@@ -338,6 +339,7 @@ def attach_citations(page: PageRecord, drafts: list[ChunkDraft]) -> list[Chunk]:
                 title=title,
                 heading=draft.heading,
                 court=page.court,
+                section=page.section,
                 topic=page.topic,
                 page_type=page.page_type,
                 language=page.language,

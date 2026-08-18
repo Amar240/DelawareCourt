@@ -162,6 +162,7 @@ def make_chunk(seq, text=None, page_id="9816bc39121d"):
         title="Justice of the Peace Court Fees",
         heading="Civil Fees",
         court="jp",
+        section="help",
         topic="fees",
         page_type="fee_schedule",
         language="en",

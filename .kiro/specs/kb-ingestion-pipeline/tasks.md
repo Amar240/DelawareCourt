@@ -13,6 +13,8 @@ Two structural notes:
 
 `data/assigned_urls.txt` already exists with all 60 URLs. No task creates it.
 
+**Live run status:** the first full live run has completed. All 60 URLs are accounted for, `corpus.jsonl` holds 167 chunks, `glossary.jsonl` holds 752 terms, `broken_links.csv` contains only its header row (zero broken links), and `vectors.npy` is row-aligned with the corpus. Section 15 exists because that run surfaced a retrieval defect the plan had not anticipated — see below.
+
 ## Tasks
 
 - [x] 1. Project scaffolding
@@ -88,18 +90,18 @@ Two structural notes:
     - Discovered links are never fetched during the current run
     - _Requirements: 24.1, 24.2, 24.3, 24.4_
 
-  - [x]* 3.6 Write unit tests for soft-404 detection
+  - [x] 3.6 Write unit tests for soft-404 detection
     - `tests/test_soft404.py` asserts detection for each of the three contract markers independently, plus mixed casing, plus the empty-body case, plus a known-good fee page body that must NOT match
     - _Requirements: 6.1, 6.2_
 
-  - [x]* 3.7 Write property test for cache determinism
+  - [x] 3.7 Write property test for cache determinism
     - `tests/test_fetcher.py`
     - **Property 4: Cache Determinism**
     - **Validates: Requirements 16.1, 16.2, 16.3**
     - Also unit-test `rewrite_host` against the real `dev.courts.state.de.us` URL from the assigned list and against a URL with a query string
     - _Requirements: 5.1, 16.1_
 
-  - [x]* 3.8 Write property test for the rate limit guarantee
+  - [x] 3.8 Write property test for the rate limit guarantee
     - `tests/test_fetcher_ratelimit.py`
     - **Property 5: Rate Limit Guarantee**
     - **Validates: Requirements 3.1**
@@ -135,7 +137,7 @@ Two structural notes:
     - Set `is_glossary` for URLs containing any `GLOSSARY_IDENTIFIERS` value and delegate parsing to `ingest.glossary`
     - _Requirements: 9.1, 10.1, 10.2, 10.3, 11.1_
 
-  - [x]* 4.5 Write unit tests for extraction and metadata
+  - [x] 4.5 Write unit tests for extraction and metadata
     - `tests/test_extractor.py` covering title cleaning against the multi-line contract §4 example, heading junk removal, and topic/court/page_type/language derivation using real URLs from `data/assigned_urls.txt`
     - Must include a directory-style URL asserting `court == "general"` and `page_type == "index"`, a `-spanish` URL, and a `jpfees.aspx`-style URL asserting `topic == "fees"` and `court == "jp"`
     - _Requirements: 8.3, 9.2, 9.3, 9.4, 9.6, 9.7_
@@ -149,7 +151,7 @@ Two structural notes:
     - A glossary page yielding zero pairs appends a named warning to `RunContext.warnings` and emits nothing
     - _Requirements: 11.1, 11.2, 11.3_
 
-  - [x]* 5.2 Write unit tests for glossary parsing
+  - [x] 5.2 Write unit tests for glossary parsing
     - `tests/test_glossary.py` with a fixture containing a definition that itself contains ` - `, asserting the split happens only at the first occurrence
     - Assert the zero-pair page produces a warning and an empty list, and that `court` and `source_url` are populated on every entry
     - _Requirements: 11.1, 11.2, 11.3_
@@ -175,14 +177,14 @@ Two structural notes:
     - A chunk missing `url` or `title` is fatal: exit non-zero naming the offending `chunk_id`
     - _Requirements: 13.1, 13.2, 17.2_
 
-  - [x]* 6.4 Write property test for token bounds
+  - [x] 6.4 Write property test for token bounds
     - `tests/test_chunker.py`
     - **Property 3: Token Bounds**
     - **Validates: Requirements 12.1, 12.2, 12.3**
     - Allow the two documented exceptions: a short final chunk per page, and oversized atomic table chunks. Also assert a table fixture is never split
     - _Requirements: 12.1, 12.2, 12.3_
 
-  - [x]* 6.5 Write property test for citation integrity
+  - [x] 6.5 Write property test for citation integrity
     - `tests/test_chunker_citations.py`
     - **Property 1: Citation Integrity**
     - **Validates: Requirements 13.1, 13.2, 17.2**
@@ -216,7 +218,7 @@ Two structural notes:
     - A failure to record the failure must not stop the remaining chunks
     - _Requirements: 15.1, 15.2, 15.3, 15.4, 15.5_
 
-  - [x]* 8.4 Write unit tests for the embedder
+  - [x] 8.4 Write unit tests for the embedder
     - `tests/test_embedder.py` with a mocked Bedrock client: assert no-active-model exits non-zero, assert output order matches input order when responses complete out of order, assert a 429 retries with the expected backoff sequence, and assert the >50% failure abort
     - _Requirements: 14.3, 15.1, 15.2, 15.5_
 
@@ -243,7 +245,7 @@ Two structural notes:
     - The row index is used directly as the corpus line index to resolve chunk metadata — there is no id column in the array
     - _Requirements: 18.1, 18.2, 18.3_
 
-  - [x]* 9.5 Write property test for corpus/vector row alignment
+  - [x] 9.5 Write property test for corpus/vector row alignment
     - `tests/test_store.py`
     - **Property 7: Corpus/Vector Row Alignment**
     - **Validates: Requirements 17.3, 17.4, 17.5**
@@ -264,7 +266,7 @@ Two structural notes:
     - A report write failure prints to stderr and does not stop the run
     - _Requirements: 2.2, 5.2, 10.2, 14.2, 15.3, 19.1, 19.2, 19.3, 19.4, 19.5, 24.1_
 
-  - [x]* 10.3 Write unit tests for the reporter
+  - [x] 10.3 Write unit tests for the reporter
     - `tests/test_reporter.py`: assert the CSV header exists with an empty failure list, and that a `RunStats` with `chancery: 0` produces a warning naming chancery without raising
     - _Requirements: 7.1, 19.4, 19.5_
 
@@ -276,7 +278,7 @@ Two structural notes:
     - Print a warning line per broken citation and a final pass/fail summary line
     - _Requirements: 20.1, 20.2, 20.3, 20.4_
 
-  - [x]* 11.2 Write unit tests for the verifier
+  - [x] 11.2 Write unit tests for the verifier
     - `tests/test_verifier.py` with mocked responses: a 200 real page passes, a 200 soft-404 body fails, a 400-character body fails, and sampling works with fewer than 5 chunks available
     - _Requirements: 20.1, 20.2, 20.4_
 
@@ -293,14 +295,14 @@ Two structural notes:
     - Per-URL failures (fetch, soft-404, robots-blocked, corrupt cache, single embedding failure) are recorded and skipped so the run continues
     - _Requirements: 1.2, 4.2, 6.2, 13.2, 14.3, 15.3, 15.5, 16.4, 17.5, 21.2, 22.2_
 
-  - [x]* 12.3 Write property test for soft-404 exclusion
+  - [x] 12.3 Write property test for soft-404 exclusion
     - `tests/test_pipeline_integration.py`
     - **Property 2: Soft-404 Exclusion**
     - **Validates: Requirements 6.2, 7.3, 17.6**
     - Drive the pipeline over a fixture cache containing one soft-404 page; assert no chunk from that URL appears in the corpus and that the URL does appear in `broken_links.csv`
     - _Requirements: 6.2, 7.3, 17.6_
 
-  - [x]* 12.4 Write property test for idempotent output
+  - [x] 12.4 Write property test for idempotent output
     - `tests/test_pipeline_idempotent.py`
     - **Property 6: Idempotent Output**
     - **Validates: Requirements 16.2, 16.3, 17.1, 21.2**

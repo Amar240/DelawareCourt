@@ -22,9 +22,9 @@ done" items the original script cannot see:
 
 The contract's own checks are kept and adapted to the chunk schema: every
 required field present on every line (Req 17.2), `court` inside its seven-value
-enum, `page_type` inside its seven-value enum, non-empty `text`, and non-empty
-`url` and `title` — the last because a chunk without both cannot be cited at all
-(Req 13.1, 13.2).
+enum, `section` inside the known-sections enum, `page_type` inside its
+seven-value enum, non-empty `text`, and non-empty `url` and `title` — the last
+because a chunk without both cannot be cited at all (Req 13.1, 13.2).
 
 The one §7 check with no equivalent here is `char_count < 250`. That threshold is
 a property of a *page* (Req 10.1), and the pipeline already flags short pages in
@@ -75,6 +75,7 @@ from ingest.config import (  # noqa: E402 - same
     GLOSSARY_IDENTIFIERS,
     GLOSSARY_PATH,
     PRODUCTION_HOST,
+    SECTIONS,
     URL_LIST_PATH,
     VECTORS_PATH,
 )
@@ -103,6 +104,16 @@ if len(COURTS) != 7:
 PAGE_TYPES = frozenset(
     {"fee_schedule", "glossary", "procedure", "faq", "index", "links", "other"}
 )
+
+# The site sections, taken from the package rather than retyped so the enum this
+# validator enforces is the same one `derive_section()` checks against.
+#
+# `derive_section()` deliberately returns an unrecognised first path segment
+# verbatim instead of bucketing it as "other", which makes this check the place a
+# new section surfaces: the assigned list gaining a `/probation/` page fails here
+# with the real name attached, and the fix is to add it to `config.SECTIONS` on
+# purpose. That is why the enum is closed even though the site will keep growing.
+SECTION_VALUES = frozenset(SECTIONS)
 
 # A dollar *amount*, not a bare dollar sign: contract §4 warns that a fee page
 # with no dollar amounts means table extraction is broken, and a stray `$` in
@@ -410,7 +421,7 @@ def _text_of(record: dict, field_name: str) -> str:
 
 
 def check_corpus_schema(records: list) -> CheckResult:
-    """Every line carries exactly the 14 published fields (Req 17.2).
+    """Every line carries exactly the published fields (Req 17.2).
 
     Both directions matter. A missing field is the contract §7 check. An
     *unexpected* field is the Req 17.1 check: the one field that must never
@@ -428,7 +439,7 @@ def check_corpus_schema(records: list) -> CheckResult:
         if unexpected:
             problems.append(f"L{number}: unexpected field(s) {unexpected}")
     return _result(
-        "corpus schema (14 fields)",
+        f"corpus schema ({len(CORPUS_FIELDS)} fields)",
         problems,
         f"every line carries exactly the {len(CORPUS_FIELDS)} published fields",
         "{count} field problem(s); every line must carry exactly the "
@@ -450,6 +461,41 @@ def check_court_enum(records: list) -> CheckResult:
         "{count} line(s) with a court outside the seven allowed values ("
         + ", ".join(sorted(COURTS))
         + ")",
+    )
+
+
+def check_section_enum(records: list) -> CheckResult:
+    """`section` is present, non-empty, and one of the known sections.
+
+    `section` is the corpus's top-level facet and the only usable one across the
+    flat sections, where `topic` degenerates to a per-page slug — all 40
+    `/locations/` pages carry a distinct topic, so filtering those by topic is no
+    better than filtering by URL. If `section` is wrong, two-thirds of the corpus
+    loses its only working filter, which is the problem the field was added to
+    solve.
+
+    Emptiness is checked separately from enum membership so the failure says which
+    it is: a missing field means the extractor never derived one, while an
+    unrecognised value means the site grew a section the pipeline has not been
+    told about.
+    """
+    problems = []
+    for number, record in records:
+        value = record.get("section")
+        if not isinstance(value, str) or not value.strip():
+            problems.append(
+                f"L{number}: missing or empty section (chunk_id "
+                f"{record.get('chunk_id')!r})"
+            )
+        elif value not in SECTION_VALUES:
+            problems.append(f"L{number}: unknown section {value!r}")
+    return _result(
+        "section enum",
+        problems,
+        f"every section value is one of the {len(SECTION_VALUES)} known sections",
+        "{count} line(s) with a missing or unknown section; known sections are "
+        + ", ".join(sorted(SECTION_VALUES))
+        + ". Add a genuinely new section to config.SECTIONS deliberately.",
     )
 
 
@@ -881,8 +927,9 @@ class Paths:
 
 # Checks that cannot run without a readable corpus, in report order.
 _CORPUS_DEPENDENT = (
-    "corpus schema (14 fields)",
+    f"corpus schema ({len(CORPUS_FIELDS)} fields)",
     "court enum",
+    "section enum",
     "page_type enum",
     "non-empty text",
     "citation fields (url, title)",
@@ -932,6 +979,7 @@ def validate(paths: Paths) -> list:
 
     results.append(check_corpus_schema(corpus_records))
     results.append(check_court_enum(corpus_records))
+    results.append(check_section_enum(corpus_records))
     results.append(check_page_type_enum(corpus_records))
     results.append(check_non_empty_text(corpus_records))
     results.append(check_citation_fields(corpus_records))

@@ -145,6 +145,7 @@ def make_page(blocks, headings, url="https://courts.delaware.gov/help/fees/jpfee
         canonical_url=url,
         title="Justice of the Peace Court Fees",
         court="jp",
+        section="help",
         topic="fees",
         language="en",
         page_type="fee_schedule",

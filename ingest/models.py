@@ -58,7 +58,8 @@ class PageRecord:
     canonical_url: str         # Production URL
     title: str                 # Cleaned title
     court: str                 # jp | ccp | family | superior | supreme | chancery | general
-    topic: str                 # Path segment after /help/ (fees, proceedings, etc.)
+    section: str               # First path segment (help, aoc, locations, ...) or "root"
+    topic: str                 # Second path segment, scoped within the section
     language: str              # "en" or "es"
     page_type: str             # fee_schedule | glossary | procedure | faq | index | links | other
     http_status: int
@@ -84,12 +85,15 @@ class GlossaryEntry:
 
 @dataclass
 class Chunk:
-    """The 14-field schema serialised to `corpus.jsonl`, one object per line.
+    """The 15-field schema serialised to `corpus.jsonl`, one object per line.
 
     No embedding vector field: vectors live only in `data/vectors.npy` as a
     separate parallel list where row *i* corresponds to corpus line *i*. Keeping
     them apart satisfies Req 17.1 and makes the row-alignment invariant explicit
     rather than incidental.
+
+    Field order here is the published column order and must stay in step with
+    `store.CORPUS_FIELDS`; an import-time check in that module enforces it.
     """
 
     chunk_id: str              # "{page_id}-{NNN}" — NNN zero-padded 3-digit seq within the page
@@ -98,7 +102,8 @@ class Chunk:
     title: str                 # Citation title (non-empty, validated)
     heading: str               # Nearest preceding heading (may be empty for page start)
     court: str                 # Inherited from PageRecord
-    topic: str                 # Inherited from PageRecord
+    section: str               # Inherited from PageRecord — top-level site facet
+    topic: str                 # Inherited from PageRecord — scoped within the section
     page_type: str             # Inherited from PageRecord
     language: str              # Inherited from PageRecord
     text: str                  # The text content of this chunk

@@ -66,6 +66,43 @@ COURT_MAP = {
     "chancery": "chancery",
 }
 
+# Site sections: the first path segment of a URL, and the corpus's top-level
+# facet. `topic` (the second segment) is scoped *within* a section, not a
+# replacement for it — `/aoc/fees.aspx` and `/help/fees/jpfees.aspx` both carry
+# topic `fees` but answer to different audiences.
+#
+# The site root (`https://courts.delaware.gov/`, no path segments) has no
+# section segment to read, so it gets ROOT_SECTION.
+ROOT_SECTION = "root"
+
+# The known sections, derived from the assigned URL list. This is an enum the
+# validator enforces, and deliberately closed: `derive_section()` returns an
+# unrecognised first segment verbatim rather than bucketing it as "other", so a
+# URL from a new section fails validation loudly and gets added here on purpose
+# instead of disappearing into a catch-all.
+SECTIONS = (
+    ROOT_SECTION,
+    "aoc",
+    "career",
+    "cascade",
+    "childadvocate",
+    "childdeath",
+    "declt",
+    "drpc",
+    "efiling",
+    "feedback",
+    "help",
+    "lawlibraries",
+    "locations",
+    "opinions",
+    "publicguardian",
+    "rules",
+    "supreme",
+)
+
+# Topic fallback when a URL has no second path segment (`/aoc/`, `/rules/`).
+GENERAL_TOPIC = "general"
+
 # Glossary page identifiers (contract §5) — the highest-value pages in the corpus.
 GLOSSARY_IDENTIFIERS = ("ccpglossary", "fcglossary", "jpglossary")
 

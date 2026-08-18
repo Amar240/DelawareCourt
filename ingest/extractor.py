@@ -17,9 +17,12 @@ from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 from .config import (
     COURT_MAP,
+    GENERAL_TOPIC,
     GLOSSARY_IDENTIFIERS,
     JUNK_HEADINGS,
     MIN_CHAR_COUNT,
+    ROOT_SECTION,
+    SECTIONS,
     TITLE_STRIP_PATTERNS,
 )
 from .glossary import is_glossary_page, parse_glossary
@@ -387,27 +390,87 @@ def clean_headings(
 
 # --- Metadata derivation -----------------------------------------------------
 
-def derive_topic(url: str, context: RunContext | None = None) -> str:
-    """Return the path segment immediately following `/help/` (Req 9.2).
+def derive_section(url: str, context: RunContext | None = None) -> str:
+    """Return the first path segment — the corpus's top-level facet.
 
-    Every assigned URL has the shape `/help/{topic}/{filename}.aspx` or
-    `/help/{topic}/`, so the segment after `help` is the topic for both
-    directory-style and file URLs. Observed values across the 60 URLs:
-    `changename`, `fees`, `garagekeeper`, `judgments`, `landlordtenant`,
-    `licensesregistrations`, `links`, `proceedings`.
+    `/help/fees/jpfees.aspx` is `help`, `/aoc/ada.aspx` is `aoc`,
+    `/locations/ccp_kt.aspx` is `locations`. The site root, which has no path
+    segments at all, is `ROOT_SECTION` (`"root"`).
 
-    Falls back to `general` for a URL with no `/help/` segment or nothing after
-    it, so `topic` is never empty in the corpus.
+    An unrecognised segment is returned *verbatim* rather than bucketed as
+    `other`. `SECTIONS` is the enum the validator enforces, so a URL from a
+    section nobody has seen fails validation with its real name attached and gets
+    added to the enum deliberately. Masking it would hide the one thing worth
+    knowing: that the assigned list grew a section the pipeline was not written
+    for.
+
+    A root-level *file* (`/index.aspx` — a single segment carrying an extension)
+    is also `root`: the page sits at the site root, and naming a section after a
+    single file would invent a facet with one member. No assigned URL currently
+    takes that shape.
     """
     segments = _path_segments(url)
-    for index, segment in enumerate(segments):
-        if segment.casefold() == "help":
-            if index + 1 < len(segments):
-                return segments[index + 1].casefold()
-            break
+    if not segments:
+        return ROOT_SECTION
 
-    _warn(context, f"no topic segment after /help/ in {url or '<unknown url>'}; used 'general'")
-    return "general"
+    first = segments[0]
+    slug = _segment_slug(first)
+    if not slug:
+        return ROOT_SECTION
+
+    if len(segments) == 1 and _has_extension(first):
+        return ROOT_SECTION
+
+    if slug not in SECTIONS:
+        _warn(
+            context,
+            f"unknown section {slug!r} in {url or '<unknown url>'}; recorded as-is. "
+            f"Add it to config.SECTIONS if the assigned list gained a new section.",
+        )
+
+    return slug
+
+
+def derive_topic(url: str, context: RunContext | None = None) -> str:
+    """Return the path segment *after* the section segment (Req 9.2).
+
+    Topic is scoped within a section rather than being a global vocabulary: it is
+    always the second path segment, whatever the first one is. So
+    `/help/fees/jpfees.aspx` gives `fees` and `/aoc/ada.aspx` gives `ada`, where
+    the older `/help/`-only rule collapsed every non-`/help/` page — 207 of the
+    308 assigned URLs — into `general` and made topic filtering useless across
+    two-thirds of the corpus.
+
+    Any file extension is stripped, so a topic reads the same whether it comes
+    from a directory segment or a filename: `/help/fees/` and `/aoc/fees.aspx`
+    both give `fees`. That also fixes the old rule's rough edge on
+    `/help/ccp_civil.aspx`, which used to yield the literal `ccp_civil.aspx`.
+
+    Falls back to `GENERAL_TOPIC` when there is no second segment (`/help/`,
+    `/aoc/`, `/rules/`), so `topic` is never empty in the corpus. That is the
+    expected shape for a section root — 14 of the assigned URLs — and is
+    deliberately not warned about.
+
+    In flat sections every page sits directly under the section root, so topic
+    degenerates to a per-page slug there (all 40 `/locations/` pages get a
+    distinct topic). That is honest — those sections have no intermediate
+    grouping to report — but it means `section` is the facet to filter on for
+    them, and `topic` is closer to a page identifier.
+    """
+    segments = _path_segments(url)
+    if len(segments) < 2:
+        # Not warned: a section root (`/aoc/`, `/rules/`) legitimately has no
+        # second segment, and 14 of the assigned URLs take that shape. Warning
+        # on the documented normal case would put 14 lines of noise in every
+        # Run_Report and train an operator to skip the warnings section.
+        return GENERAL_TOPIC
+
+    # Defensive: `_path_segments` already drops empty segments, and `splitext`
+    # keeps a leading dot as part of the name (`.aspx` stays `.aspx`), so no real
+    # segment normalises to nothing. The guard stays because "topic is never
+    # empty" is an invariant the validator's enum check leans on, and a silent
+    # empty string here would surface as a confusing enum failure instead.
+    return _segment_slug(segments[1]) or GENERAL_TOPIC
 
 
 def derive_court(url: str, context: RunContext | None = None) -> str:
@@ -527,9 +590,9 @@ def extract_page(
 ) -> tuple[PageRecord, list[GlossaryEntry]]:
     """Build the `PageRecord` for one successful fetch, plus any glossary entries.
 
-    Captures every field Req 9.1 asks for: source URL, title, court, topic,
-    page_type, language, `last_modified` (passed through from the header, `None`
-    on this site), `fetched_at`, and `char_count`.
+    Captures every field Req 9.1 asks for: source URL, title, court, section,
+    topic, page_type, language, `last_modified` (passed through from the header,
+    `None` on this site), `fetched_at`, and `char_count`.
 
     `page_id` hashes `result.url` — the URL exactly as it appears in the assigned
     list, per contract §1 — not the canonical URL, so a host rewrite cannot
@@ -585,6 +648,7 @@ def extract_page(
         canonical_url=canonical_url,
         title=title,
         court=court,
+        section=derive_section(canonical_url, context=context),
         topic=derive_topic(canonical_url, context=context),
         language=derive_language(canonical_url, context=context),
         page_type=page_type,
@@ -752,6 +816,26 @@ def _filename(url: str) -> str:
 def _filename_stem(url: str) -> str:
     """Filename with its extension removed (`jp_faqs.aspx` → `jp_faqs`)."""
     return posixpath.splitext(_filename(url))[0]
+
+
+def _has_extension(segment: str) -> bool:
+    """True when `segment` looks like a filename rather than a directory name."""
+    return bool(posixpath.splitext(segment)[1])
+
+
+def _segment_slug(segment: str) -> str:
+    """Normalise one path segment into a facet value: extension off, case-folded.
+
+    `Appeals` → `appeals`, `ada.aspx` → `ada`, `about-us` → `about-us`. The
+    assigned list spells the same directory both ways (`/help/Appeals/` and
+    `/help/appeals/`), so case-folding here is what keeps them one topic instead
+    of two.
+
+    PROTOTYPE: `splitext` treats the last dot as an extension boundary, so a
+    segment with a dot inside its name (`u.s.courts`) would lose its tail. No
+    assigned URL has one; a general crawler would need a real extension list.
+    """
+    return posixpath.splitext(segment)[0].casefold()
 
 
 def _content_root(soup: BeautifulSoup) -> Tag | None:

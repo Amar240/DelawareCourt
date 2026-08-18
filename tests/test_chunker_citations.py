@@ -47,7 +47,10 @@ from ingest.models import Chunk, PageRecord, chunk_id_for, page_id_for
 # and a 3-digit sequence.
 CHUNK_ID_PATTERN = re.compile(r"^[0-9a-f]{12}-\d{3}$")
 
-# The 14 fields of the corpus schema, in the order Req 17.2 lists them.
+# The 15 fields of the corpus schema, in the order Req 17.2 lists them. Retyped
+# here rather than imported from `store` on purpose: this is the published
+# schema, and a test that asserts against the same tuple the code builds from
+# could not catch the code changing it.
 CORPUS_FIELDS = (
     "chunk_id",
     "page_id",
@@ -55,6 +58,7 @@ CORPUS_FIELDS = (
     "title",
     "heading",
     "court",
+    "section",
     "topic",
     "page_type",
     "language",
@@ -70,13 +74,23 @@ CORPUS_FIELDS = (
 ALWAYS_POPULATED_FIELDS = tuple(name for name in CORPUS_FIELDS if name != "heading")
 
 # Fields the chunker must copy off the PageRecord rather than derive itself.
-INHERITED_FIELDS = ("url", "title", "court", "topic", "page_type", "language", "fetched_at")
+INHERITED_FIELDS = (
+    "url",
+    "title",
+    "court",
+    "section",
+    "topic",
+    "page_type",
+    "language",
+    "fetched_at",
+)
 
 # Realistic metadata pools. Values come from the pipeline's own vocabularies
 # (config.COURT_MAP, the seven page_type values, observed /help/{topic}/ segments)
 # so the generated pages look like what the extractor actually emits.
 COURTS = ["jp", "ccp", "family", "superior", "supreme", "chancery", "general"]
 TOPICS = ["fees", "proceedings", "changename", "judgments", "landlordtenant", "links", "general"]
+SECTIONS = ["help", "aoc", "locations", "childadvocate", "lawlibraries", "root"]
 PAGE_TYPES = ["fee_schedule", "glossary", "procedure", "faq", "index", "links", "other"]
 LANGUAGES = ["en", "es"]
 
@@ -196,6 +210,7 @@ def random_page(rng, index, title=None, url=None):
         canonical_url=url,
         title=title,
         court=court,
+        section=rng.choice(SECTIONS),
         topic=topic,
         language=rng.choice(LANGUAGES),
         page_type=rng.choice(PAGE_TYPES),
@@ -263,7 +278,7 @@ def assert_citation_integrity(page, chunks):
         assert chunk.page_id == page.page_id == page_id_for(page.url)
         assert chunk.chunk_id.startswith(chunk.page_id + "-")
 
-        # Req 17.2: all 14 fields present, and none of them empty except heading.
+        # Req 17.2: all 15 fields present, and none of them empty except heading.
         for name in ALWAYS_POPULATED_FIELDS:
             value = getattr(chunk, name)
             assert value not in (None, ""), f"{where} has empty {name}"
@@ -364,8 +379,8 @@ def test_property_citation_integrity_survives_single_and_many_chunk_pages(seed):
     assert_citation_integrity(long_page, long_chunks)
 
 
-def test_corpus_schema_is_exactly_the_fourteen_fields():
-    """`Chunk` carries the 14 fields Req 17.2 names, and no embedding vector.
+def test_corpus_schema_is_exactly_the_published_fields():
+    """`Chunk` carries the fields Req 17.2 names, in order, and no embedding vector.
 
     Pinned here because Property 1 is only as strong as the schema it checks: a
     field silently added or dropped would slip past the per-chunk assertions.
