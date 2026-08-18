@@ -1,0 +1,13 @@
+# Guardrail + API layer — separate from requirements.txt on purpose.
+#
+# requirements.txt pins the ingestion pipeline's dependencies (fetch, extract,
+# chunk, embed, store) and is what Docs/PIPELINE.md tells a pipeline operator
+# to install. This file is for the read-only layer in guardrails/ and api/
+# that sits on top of the corpus and vectors the pipeline already produced.
+# Install both together for local development:
+#
+#   pip install -r requirements.txt -r requirements-api.txt
+
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+pydantic>=2.6.0

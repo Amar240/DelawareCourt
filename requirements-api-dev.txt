@@ -1,0 +1,8 @@
+# Test-only extra for the guardrail + API layer. Install alongside
+# requirements-api.txt to run tests/test_api.py locally or in CI:
+#
+#   pip install -r requirements-api.txt -r requirements-api-dev.txt
+#
+# httpx is not imported by api/main.py or guardrails/ at runtime — only
+# starlette.testclient.TestClient needs it, and only for tests.
+httpx>=0.27.0
