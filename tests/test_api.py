@@ -18,11 +18,15 @@ none of them can trip on another's requests.
 
 from __future__ import annotations
 
+import json
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
 from guardrails import ratelimit
+from guardrails.config import MAX_QUERY_CHARS
 
 client = TestClient(app)
 
@@ -62,7 +66,9 @@ def test_query_glossary_definition_hit_returns_grounded_citation():
     assert body["mode"] == "definition"
     assert body["citations"]
     assert all(c["url"] for c in body["citations"])
-    assert body["disclaimer"] is not None
+    # Definitions carry no legal-advice disclaimer (spec section 19) — nobody
+    # acts on a dictionary entry. Retrieval mode still does.
+    assert body["disclaimer"] is None
 
 
 def test_query_default_top_k_is_applied_when_omitted():
@@ -76,8 +82,21 @@ def test_query_default_top_k_is_applied_when_omitted():
 
 # --- /query: guardrail-blocked paths -----------------------------------------
 
-def test_query_out_of_scope_question_is_blocked_not_errored():
-    response = client.post("/query", json={"query": "should I sue my landlord"})
+def test_query_third_party_question_is_blocked_not_errored():
+    """A guardrail-blocked question is a 200 with a mode, never an HTTP error.
+
+    Uses a third-party/privacy question rather than an advice-shaped one
+    ("should I sue..."). Both are refusals, but only this one is guaranteed
+    Bedrock-free: since Category B was added, an advice-shaped query
+    deliberately runs retrieval to find out whether a court can be
+    identified, so it would reach the embedder and break this module's
+    "no test talks to Bedrock" policy. The advice-shaped guidance/refusal
+    branch is unit-tested with a stub in tests/test_guardrails.py, which is
+    where branch logic belongs.
+    """
+    response = client.post(
+        "/query", json={"query": "who posted bail for John Smith"}
+    )
     assert response.status_code == 200
     body = response.json()
 
@@ -86,6 +105,24 @@ def test_query_out_of_scope_question_is_blocked_not_errored():
     assert body["confidence"] is None
     assert body["escalation"]  # a refusal is never a dead end
     assert all({"name", "url"} <= set(link) for link in body["escalation"])
+    # Spec section 8: never imply a lookup happened.
+    assert "checked" not in body["text"].lower()
+    assert "found your record" not in body["text"].lower()
+
+
+def test_query_small_talk_returns_natural_reply_without_citation():
+    """Small talk round-trips through the real endpoint as its own mode.
+
+    Also Bedrock-free by construction — small talk returns before retrieval.
+    """
+    response = client.post("/query", json={"query": "Hello"})
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["mode"] == "small_talk"
+    assert body["citations"] == []  # spec section 3: no source citation
+    assert body["disclaimer"] is None
+    assert "Delaware Courts" in body["text"]
 
 
 def test_query_rejects_empty_string_with_422():
@@ -94,8 +131,46 @@ def test_query_rejects_empty_string_with_422():
 
 
 def test_query_rejects_overlong_string_with_422():
-    response = client.post("/query", json={"query": "a" * 501})
+    """Derived from the constant rather than hardcoded, so raising the limit
+    cannot leave this test silently asserting nothing."""
+    response = client.post(
+        "/query", json={"query": "a" * (MAX_QUERY_CHARS + 1)}
+    )
     assert response.status_code == 422
+
+
+def test_query_accepts_the_longest_real_intake_question():
+    """gp-017, the real 602-character question, read from the gold file.
+
+    Uses the actual question rather than a synthetic stand-in: the point of
+    this test is that a REAL person's real question gets through, and a
+    hand-built approximation can drift to the wrong length (it did — an
+    earlier version of this test was 484 chars and proved nothing).
+
+    A 500-char cap rejected this outright as `blocked_input`. The limit
+    exists to stop runaway pastes, not to turn away someone who explained
+    their situation carefully.
+    """
+    gold_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "eval",
+        "gold_answers.jsonl",
+    )
+    if not os.path.isfile(gold_path):
+        pytest.skip("eval/gold_answers.jsonl not present")
+
+    with open(gold_path, "r", encoding="utf-8") as handle:
+        questions = {
+            record["id"]: record["question"]
+            for record in (json.loads(line) for line in handle if line.strip())
+        }
+
+    question = questions["gp-017"]
+    assert 500 < len(question) <= MAX_QUERY_CHARS  # the exact case that was rejected
+
+    response = client.post("/query", json={"query": question})
+    assert response.status_code == 200
+    assert response.json()["mode"] != "blocked_input"
 
 
 def test_query_rejects_top_k_out_of_range_with_422():

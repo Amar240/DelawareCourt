@@ -8,8 +8,27 @@
 // service_unavailable — is a system-level notice, not a legal-information
 // outcome, and gets its own neutral presentation (see lib/modes.ts) rather
 // than borrowing any of the four answer colors.
-export type AnswerMode = "definition" | "retrieval" | "refusal" | "abstain";
-export type SystemMode = "blocked_input" | "blocked_rate_limit" | "service_unavailable";
+export type AnswerMode =
+  | "definition"
+  | "retrieval"
+  // Category B, "guide but don't resolve": a court was identified from the
+  // retrieved citation, so the answer points at it without resolving the
+  // underlying legal question. A sibling of retrieval, not of refusal — it
+  // carries a real citation and real navigation help.
+  | "guidance"
+  | "refusal"
+  | "abstain";
+
+// `small_talk` is grouped here for its VISUAL treatment (the neutral tint the
+// system modes share) rather than because it is an error condition — it isn't
+// one. It is a friendly reply to "hello" with no retrieval and no citation,
+// and grouping it with the answer modes would give it a colored border and a
+// confidence strip it has nothing to fill in.
+export type SystemMode =
+  | "small_talk"
+  | "blocked_input"
+  | "blocked_rate_limit"
+  | "service_unavailable";
 export type Mode = AnswerMode | SystemMode;
 
 export interface Citation {

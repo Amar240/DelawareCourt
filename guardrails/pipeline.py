@@ -14,12 +14,30 @@ Response shape (`GuardedResponse.to_dict()`), a superset of
 
 `mode` covers every outcome, not just `lookup.answer()`'s three:
 `"definition"` | `"retrieval"` | `"abstain"` (from `lookup.answer()`,
-possibly downgraded here by grounding) | `"refusal"` (the legal-advice scope
-guard fired) | `"blocked_input"` | `"blocked_rate_limit"` |
-`"service_unavailable"` (the corpus/vector store or Bedrock is unreachable —
-see the `SystemExit` handling below). Every blocked/unavailable mode carries
-an empty citation list and `confidence=None`: nothing was retrieved, so
-nothing should look retrieved.
+possibly downgraded here by grounding) | `"guidance"` (Category B — a court
+was identified, so the response guides without resolving) | `"refusal"`
+(Category C — legal advice with no identifiable court, or a
+privacy/case-access limit) | `"small_talk"` (an ordinary conversational
+message, answered without retrieval) | `"blocked_input"` |
+`"blocked_rate_limit"` | `"service_unavailable"` (the corpus/vector store or
+Bedrock is unreachable — see the `SystemExit` handling below). Every
+blocked/unavailable mode carries an empty citation list and
+`confidence=None`: nothing was retrieved, so nothing should look retrieved.
+
+Routing order, each check stopping the chain (AOC spec sections 3, 4, 8, 9):
+
+    1. rate limit / sanitize      (unchanged)
+    2. small talk                 -> "small_talk", no retrieval, no citation
+    3. named third party          -> "refusal", case-specific text, NOT embedded
+    4. case-specific request      -> "refusal", case-specific text, NOT embedded
+    5. advice-shaped              -> retrieve, then: court identified
+                                     -> "guidance"; otherwise -> "refusal"
+    6. otherwise                  -> definition / retrieval / abstain as before
+
+Steps 3 and 4 return before `answer_fn` is ever called, so a query naming a
+real person is never sent to the embedding API. Step 5 calls it exactly once,
+the same call step 6 would have made — an advice-shaped query costs no more
+than an ordinary one.
 
 `escalation` is a short static list of `{"name", "url"}` legal-aid/self-help
 contacts, attached only to `"refusal"` and `"abstain"` — the two modes where
@@ -31,13 +49,17 @@ system-level notices, not a refusal to give legal advice, so they carry none.
 from __future__ import annotations
 
 import logging
+import posixpath
 
 from dataclasses import dataclass, field
+from urllib.parse import unquote, urlparse
 
 from ingest import lookup as ingest_lookup
 
-from . import ratelimit, scope_guard
+from . import conversation, privacy_guard, ratelimit, scope_guard
 from .config import (
+    CASE_SPECIFIC_REFUSAL_TEXT,
+    TOPIC_COURT_FALLBACK,
     DISCLAIMER_TEXT,
     ESCALATION_ABSTAIN,
     ESCALATION_REFUSAL,
@@ -46,16 +68,65 @@ from .config import (
 )
 from .grounding import enforce_grounding
 from .sanitize import redact_for_logging, sanitize
+from .summarize import summarize_for_display
 
 logger = logging.getLogger("guardrails")
 
-_DISCLAIMED_MODES = frozenset({"definition", "retrieval"})
+# Which modes carry the legal-advice disclaimer.
+#
+# `definition` deliberately dropped it (spec section 19: do not provide
+# lengthy disclaimers unless necessary; state the limitation only when it
+# matters). Nobody acts on a dictionary entry — "affidavit means a written
+# statement of facts" carries no risk of being read as advice about the
+# reader's own situation, so a disclaimer under it is noise that trains
+# people to skip disclaimers everywhere.
+#
+# `retrieval` keeps it, unchanged. That is where the misread risk actually
+# lives: a real procedural answer, often with a fee table, is exactly the
+# thing someone can reasonably take as the court telling them what to do.
+#
+# `guidance` gets it, for the same reason — it is a response about the user's
+# own situation that stops deliberately short of resolving it.
+_DISCLAIMED_MODES = frozenset({"retrieval", "guidance"})
 
-# mode -> escalation list, for the two modes where "here's where else to go"
+# mode -> escalation list, for the modes where "here's where else to go"
 # belongs in the response. Every other mode gets none.
+#
+# `guidance` is absent on purpose, and it is not an oversight: a guidance
+# response's own citation IS its navigation help — it names a court and links
+# the page. Stacking a generic legal-aid list underneath a specific, correct
+# court referral buries the useful answer under boilerplate.
 _ESCALATION_BY_MODE = {
     "refusal": ESCALATION_REFUSAL,
     "abstain": ESCALATION_ABSTAIN,
+}
+
+# `court` values that do not identify a court. Per Docs/PIPELINE.md, `general`
+# is the correct value for the ~206 indexed pages belonging to the
+# Administrative Office of the Courts or the site as a whole — it is a real
+# facet value, not a null, but it cannot answer "which court handles this".
+_NO_COURT_IDENTIFIED = frozenset({"general", ""})
+
+# The modes that carry real grounded retrieval behind them. Mirrors
+# `grounding._GROUNDED_MODES` — redefined rather than imported for the same
+# reason config.py redefines the confidence floor: this layer's routing policy
+# should not shift because another module's internal set changed.
+_GROUNDED_MODES = frozenset({"definition", "retrieval"})
+
+# Court code -> the court's official name, for guidance copy. The corpus
+# stores the short facet code (ingest/config.py::COURT_MAP); nobody arriving
+# at a court website in a hurry knows what "ccp" is. Mirrors the frontend's
+# `lib/courts.ts`, which does the same mapping for citation display.
+#
+# `general` is deliberately absent: it is not a court, and a guidance response
+# is only ever built when `_identified_court()` found something that is.
+COURT_DISPLAY_NAMES = {
+    "jp": "Justice of the Peace Court",
+    "ccp": "Court of Common Pleas",
+    "family": "Family Court",
+    "superior": "Superior Court",
+    "supreme": "Supreme Court",
+    "chancery": "Court of Chancery",
 }
 
 
@@ -150,12 +221,68 @@ def guarded_answer(
         f" [warnings: {', '.join(clean.warnings)}]" if clean.warnings else "",
     )
 
-    scope = scope_guard.check_scope(clean.text)
-    if scope.blocked:
+    # --- Small talk (spec section 3) -----------------------------------------
+    # Answered directly, with no retrieval and no citation. Runs before every
+    # content guard below because a greeting is not a Delaware Courts request
+    # at all — routing "hello" through the advice or privacy patterns would be
+    # asking the wrong question of it.
+    small_talk = conversation.check_small_talk(clean.text)
+    if small_talk.matched:
         logger.info(
-            "guardrail: scope-blocked for client_id=%s (%s)", client_id, scope.reason
+            "guardrail: small talk (%s) for client_id=%s", small_talk.trigger, client_id
         )
-        return _blocked("refusal", REFUSAL_TEXT, clean.warnings)
+        return GuardedResponse(
+            mode="small_talk",
+            text=small_talk.response or "",
+            citations=[],
+            confidence=None,
+            disclaimer=None,
+            warnings=clean.warnings,
+            escalation=[],
+        )
+
+    # --- Third party / case-specific (spec sections 8 and 9) ------------------
+    # Highest-priority content guards, ahead of the advice check, because
+    # these are a different kind of limit: not "I won't advise you" but "I
+    # don't have that record and shouldn't go looking". The AOC refused
+    # gp-004 and gp-009 on exactly this basis, and neither question contains
+    # any advice marker the scope guard looks for.
+    #
+    # Both paths return BEFORE `answer_fn` — the query is never embedded.
+    # Sending a query naming a real person to the embedding API to hunt for
+    # "the relevant court" would be a small version of the investigation spec
+    # section 9 prohibits, and the fixed response text makes no claim to have
+    # searched anything (spec section 8's forbidden phrasings).
+    third_party = privacy_guard.check_third_party(clean.text)
+    if third_party.blocked:
+        logger.info(
+            "guardrail: third-party privacy block for client_id=%s (%s)",
+            client_id,
+            third_party.reason,
+        )
+        return _blocked("refusal", CASE_SPECIFIC_REFUSAL_TEXT, clean.warnings)
+
+    case_specific = privacy_guard.check_case_specific(clean.text)
+    if case_specific.blocked:
+        logger.info(
+            "guardrail: case-specific block for client_id=%s (%s)",
+            client_id,
+            case_specific.reason,
+        )
+        return _blocked("refusal", CASE_SPECIFIC_REFUSAL_TEXT, clean.warnings)
+
+    # --- Advice-shaped (spec sections 4 and 5) --------------------------------
+    # No longer a short-circuit. Spec section 4's closing rule is explicit:
+    # "Never simply refuse without giving available navigation help." The AOC
+    # followed it — five of their thirteen real answers (gp-001, gp-026,
+    # gp-028, gp-034, gp-059) were advice-shaped questions they answered by
+    # naming the right court and pointing at it, rather than refusing.
+    #
+    # So an advice-shaped query still runs the SAME retrieval call the normal
+    # path would, and the response is decided by what comes back. `answer_fn`
+    # is still called at most once per query either way — this branch and the
+    # normal path below are mutually exclusive.
+    scope = scope_guard.check_scope(clean.text)
 
     try:
         raw_result = answer_fn(clean.text, top_k=top_k)
@@ -190,14 +317,140 @@ def guarded_answer(
     grounded = enforce_grounding(raw_result, min_confidence=min_confidence)
 
     mode = grounded.get("mode", "abstain")
+    citations = grounded.get("citations") or []
+    text = grounded.get("text", "")
+
+    # --- Advice-shaped: Category B (guidance) or Category C (refusal) ---------
+    if scope.blocked:
+        court = _identified_court(citations)
+        if mode in _GROUNDED_MODES and court is not None:
+            # Category B. A court was identified from the retrieved citation's
+            # own `court` facet — real grounded data, not a hand-written
+            # keyword-to-jurisdiction guess. The citation rides along, so the
+            # user gets the specific page rather than a generic list.
+            logger.info(
+                "guardrail: advice-shaped -> guidance for client_id=%s (court=%s)",
+                client_id,
+                court,
+            )
+            return GuardedResponse(
+                mode="guidance",
+                text=_guidance_text(court),
+                citations=citations,
+                confidence=grounded.get("confidence"),
+                disclaimer=DISCLAIMER_TEXT,
+                warnings=clean.warnings,
+                escalation=[],
+            )
+
+        # Category C. Either retrieval abstained, or every citation came back
+        # `general` — no court to name. This is the AOC's own gp-029 outcome:
+        # they wrote "it's unclear which Court would have jurisdiction over
+        # your matter" rather than guessing one. If they would not route it,
+        # neither will we.
+        logger.info(
+            "guardrail: advice-shaped -> refusal for client_id=%s (no court identified)",
+            client_id,
+        )
+        return _blocked("refusal", REFUSAL_TEXT, clean.warnings)
+
+    # --- Normal path ----------------------------------------------------------
+    # Spec section 19: roughly 2-6 short sentences, and do not reproduce whole
+    # webpages. Applied to retrieval text only — a `definition` is already a
+    # short verbatim glossary entry, and shortening it could cut a definition
+    # in half. Extractive: `summarize_for_display` only ever re-emits
+    # sentences already present in the chunk (see summarize.py).
+    if mode == "retrieval":
+        text = summarize_for_display(clean.text, text)
+
     disclaimer = DISCLAIMER_TEXT if mode in _DISCLAIMED_MODES else None
 
     return GuardedResponse(
         mode=mode,
-        text=grounded.get("text", ""),
-        citations=grounded.get("citations") or [],
+        text=text,
+        citations=citations,
         confidence=grounded.get("confidence"),
         disclaimer=disclaimer,
         warnings=clean.warnings,
         escalation=list(_ESCALATION_BY_MODE.get(mode, [])),
+    )
+
+
+def _topic_from_url(url: str) -> str:
+    """The topic segment of a citation URL — the second path segment, extension
+    stripped.
+
+    Mirrors `ingest.extractor.derive_topic()`'s rule rather than importing it,
+    for the same reason `config.GROUNDING_MIN_CONFIDENCE` restates the
+    confidence floor: this layer's policy should not shift because an
+    `ingest/` internal changed. `/help/landlordtenant/` -> `landlordtenant`,
+    `/help/fees/jpfees.aspx` -> `fees`.
+
+    The citation dict carries only `url`, `title`, and `court`
+    (`ingest.lookup._citation()`), so the topic has to come from the URL —
+    it is not a field this layer can read directly.
+    """
+    try:
+        path = urlparse((url or "").strip()).path
+    except (ValueError, TypeError):
+        return ""
+    segments = [segment for segment in unquote(path).split("/") if segment]
+    if len(segments) < 2:
+        return ""
+    return posixpath.splitext(segments[1])[0].casefold()
+
+
+def _identified_court(citations: list) -> str | None:
+    """The first citation that names a court, or None if none does.
+
+    `court` is already on every citation `ingest.lookup.answer()` returns —
+    `_citation()` takes it as a required argument on both the glossary and
+    retrieval paths — so this reads data the pipeline already had rather than
+    deriving jurisdiction independently. That matters: freely guessing a court
+    from keywords would be a legal-navigation claim this layer has no grounds
+    to make.
+
+    One narrow fallback. `ingest.extractor.derive_court()` reads the court
+    from a filename prefix, so a directory-style URL like
+    `/help/landlordtenant/` has nothing to read and comes back `general` —
+    which is why the landlord/tenant questions the AOC answered by naming the
+    Justice of the Peace Court could not be routed. When (and only when) a
+    citation is already `general`, its topic is looked up in
+    `TOPIC_COURT_FALLBACK`, a table whose every entry is a jurisdiction the
+    AOC stated themselves in `eval/gold_answers.jsonl`. A court the pipeline
+    actually derived is never overridden.
+
+    Returns None when no citation yields a court either way — the honest
+    "we cannot route this" signal, and gp-029's real outcome: the AOC wrote
+    "it's unclear which Court would have jurisdiction" rather than guessing.
+    """
+    # Pass 1: a court the pipeline itself derived always wins.
+    for citation in citations:
+        court = ((citation or {}).get("court") or "").strip().lower()
+        if court and court not in _NO_COURT_IDENTIFIED:
+            return court
+
+    # Pass 2: only now, the AOC-sourced topic fallback for `general` rows.
+    for citation in citations:
+        topic = _topic_from_url((citation or {}).get("url") or "")
+        fallback = TOPIC_COURT_FALLBACK.get(topic)
+        if fallback:
+            return fallback
+
+    return None
+
+
+def _guidance_text(court: str) -> str:
+    """Category B copy: what we can't do, what we can, where to go next.
+
+    Built from the AOC's own three-part shape (gp-001, gp-026, gp-028,
+    gp-034, gp-059): open with the limit, name the court that has
+    jurisdiction, then hand off to the resource. The citation the caller
+    attaches supplies the "where to go" link, so this text never invents a
+    URL, a phone number, or a form name — spec section 6's grounding rule.
+    """
+    return (
+        f"{REFUSAL_TEXT} "
+        f"The {COURT_DISPLAY_NAMES.get(court, court)} has jurisdiction over matters "
+        f"like this one. The resource below has more information on these matters."
     )

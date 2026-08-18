@@ -1,5 +1,6 @@
-import { bandLabel, confidenceBand } from "@/lib/confidence";
-import { presentationFor } from "@/lib/modes";
+import { confidenceBand } from "@/lib/confidence";
+import { modeBadgeLabel } from "@/lib/i18n";
+import { useLocale } from "@/hooks/useLocale";
 import type { QueryResponse } from "@/types";
 
 // The "Why this answer" strip: one compact line under every response that
@@ -23,25 +24,34 @@ import type { QueryResponse } from "@/types";
 // (rare — a multi-court glossary term) list every source in the SourceCard;
 // the strip is a summary, not a second list.
 export function WhyStrip({ response }: { response: QueryResponse }) {
+  const { locale, t } = useLocale();
   const isDefinition = response.mode === "definition";
   const band = confidenceBand(response.confidence);
   const source = response.citations[0] ?? null;
 
-  if (!isDefinition && response.mode !== "retrieval") return null;
+  // `guidance` shows a strip for the same reason retrieval does: it carries a
+  // real, scored citation worth summarizing. `small_talk` never does — no
+  // retrieval happened, so there is nothing true for a strip to say.
+  if (!isDefinition && response.mode !== "retrieval" && response.mode !== "guidance") {
+    return null;
+  }
 
   return (
     <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
-      <span className="font-medium">{presentationFor(response.mode).badge}</span>
+      <span className="font-medium">{modeBadgeLabel(response.mode, locale)}</span>
 
       {isDefinition ? (
         <>
           <span aria-hidden="true">·</span>
-          <span>Exact glossary match</span>
+          <span>{t("whyStrip.exactGlossaryMatch")}</span>
         </>
       ) : band ? (
         <>
           <span aria-hidden="true">·</span>
-          <span>Confidence: {bandLabel(band)}</span>
+          <span>
+            {t("whyStrip.confidence")}{" "}
+            {band === "high" ? t("whyStrip.confidenceHigh") : t("whyStrip.confidenceMedium")}
+          </span>
         </>
       ) : null}
 
@@ -49,7 +59,7 @@ export function WhyStrip({ response }: { response: QueryResponse }) {
         <>
           <span aria-hidden="true">·</span>
           <span className="inline-flex items-center gap-1">
-            Source:{" "}
+            {t("whyStrip.source")}{" "}
             <a
               href={source.url}
               target="_blank"

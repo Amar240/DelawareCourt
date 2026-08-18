@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useLocale } from "@/hooks/useLocale";
 
 // SAFETY CRITICAL. The bare button + replace() behavior landed in stage 1
 // deliberately, since it's the highest-stakes element in this app and needed
@@ -85,6 +86,7 @@ function useShiftTripleTapExit() {
 
 export function QuickExit() {
   useShiftTripleTapExit();
+  const { t } = useLocale();
 
   return (
     // Single fixed group so the button and the note beneath it stay
@@ -101,11 +103,11 @@ export function QuickExit() {
                    bg-[var(--destructive)] px-3 py-2 leading-tight text-[var(--destructive-foreground)]
                    shadow-md hover:opacity-90"
       >
-        <span className="text-sm font-semibold">Exit this page</span>
+        <span className="text-sm font-semibold">{t("quickExit.button")}</span>
         {/* The shortcut, visible on the control itself rather than only in a
             help page nobody in this moment will go looking for. */}
         <span className="text-[11px] font-normal opacity-90">
-          or press Shift 3×
+          {t("quickExit.shortcutHint")}
         </span>
       </button>
 
@@ -117,15 +119,14 @@ export function QuickExit() {
           it lands over the blue banner or the white page below it. */}
       <p className="w-full rounded-md border border-border bg-background px-2 py-1.5
                     text-right text-[11px] leading-snug text-muted-foreground shadow-sm">
-        Leaves quickly but does not erase your history. If someone monitors
-        this device,{" "}
+        {t("quickExit.honestyNote")}{" "}
         <a
           href={SAFE_BROWSING_URL}
           target="_blank"
           rel="noopener noreferrer"
           className="underline underline-offset-2"
         >
-          learn how to browse safely
+          {t("quickExit.honestyLinkText")}
         </a>
         .
       </p>

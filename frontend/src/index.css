@@ -95,7 +95,9 @@
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
 
-    /* Mode tokens: bg/border/fg triads for the five answer states. */
+    /* Mode tokens: bg/border/fg triads. Five answer states (definition,
+       retrieval, guidance, refusal, abstain) plus one shared neutral triad
+       used by every system-level notice and by small talk. */
     --mode-definition-bg: oklch(0.96 0.03 240);
     --mode-definition-border: oklch(0.5 0.15 240);
     --mode-definition-fg: oklch(0.32 0.1 240);
@@ -103,6 +105,14 @@
     --mode-retrieval-bg: oklch(0.96 0.04 145);
     --mode-retrieval-border: oklch(0.5 0.14 145);
     --mode-retrieval-fg: oklch(0.32 0.1 145);
+
+    /* Guidance (Category B) — teal, deliberately between definition's blue
+       (240) and retrieval's green (145). It is a sibling of retrieval, not of
+       refusal: a guidance answer carries a real citation and real navigation
+       help, and must not be colored like a refusal. */
+    --mode-guidance-bg: oklch(0.96 0.04 195);
+    --mode-guidance-border: oklch(0.5 0.11 195);
+    --mode-guidance-fg: oklch(0.32 0.08 195);
 
     --mode-refusal-bg: oklch(0.96 0.05 80);
     --mode-refusal-border: oklch(0.6 0.15 70);
@@ -120,6 +130,23 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    }
+  /* html/body never scroll — only #main and the evidence <aside> do (each
+     owns its own overflow-y-auto). App.tsx's root div is sized to exactly
+     100dvh with overflow-hidden, which is sufficient for THAT div, but
+     nothing constrained html/body above it; a flex descendant's computed
+     height can still measure correctly (bounded, clipping its own content)
+     while some other factor still leaves html/body with extra scrollable
+     space of their own — observed at the lg+ two-pane layout with a long
+     conversation: documentElement.scrollHeight exceeded the viewport and
+     window.scrollTo() genuinely moved the page, revealing stale content
+     behind the fixed banner/quick-exit chrome. Root height + overflow-hidden
+     is a means to an end (no page scroll); this is the actual guarantee,
+     independent of how any container above #root is laid out. */
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
     }
   body {
     @apply bg-background text-foreground;

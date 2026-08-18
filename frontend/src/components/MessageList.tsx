@@ -1,4 +1,5 @@
 import { AnswerCard } from "@/components/AnswerCard";
+import { useLocale } from "@/hooks/useLocale";
 import type { AskStatus, Turn } from "@/types";
 
 // Announcement design (stage 5), and why it deviates from the brief's literal
@@ -34,16 +35,18 @@ import type { AskStatus, Turn } from "@/types";
 //
 // Nothing here moves focus. Announcements must not steal it: focus stays in
 // the composer so a user can keep typing or immediately ask a follow-up.
+//
+// Note on `turn.question`: never passed through `t()`. It's what the user
+// literally typed, not interface chrome — translating or altering it would
+// misquote them back to themselves.
 export function MessageList({ history, status }: MessageListProps) {
+  const { t } = useLocale();
   const isBusy = status === "busy";
 
   return (
     <>
       {history.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Ask a question below to get started. Every answer here is grounded in
-          the Delaware Courts' own pages, or says plainly when it isn't sure.
-        </p>
+        <p className="text-sm text-muted-foreground">{t("messages.empty")}</p>
       ) : (
         <div
           role="log"
@@ -59,7 +62,7 @@ export function MessageList({ history, status }: MessageListProps) {
               className="flex flex-col gap-2"
             >
               <p className="text-sm font-medium text-muted-foreground">
-                You asked: {turn.question}
+                {t("messages.youAsked")} {turn.question}
               </p>
               {turn.answer && (
                 <AnswerCard response={turn.answer} headingId={`answer-${turn.id}`} />
@@ -79,9 +82,7 @@ export function MessageList({ history, status }: MessageListProps) {
           the DOM in the same tick as its text. */}
       <div role="status" className="mt-4 min-h-6">
         {isBusy && (
-          <p className="text-sm text-muted-foreground">
-            Looking through Delaware Courts pages…
-          </p>
+          <p className="text-sm text-muted-foreground">{t("messages.busy")}</p>
         )}
       </div>
     </>

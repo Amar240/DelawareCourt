@@ -2,7 +2,10 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SourceCard } from "@/components/SourceCard";
 import { WhyStrip } from "@/components/WhyStrip";
+import { BehindTheScenes } from "@/components/BehindTheScenes";
 import { presentationFor, isAnswerMode } from "@/lib/modes";
+import { modeBadgeLabel } from "@/lib/i18n";
+import { useLocale } from "@/hooks/useLocale";
 import { toBlocks, type TextBlock } from "@/lib/text";
 import type { QueryResponse } from "@/types";
 
@@ -74,10 +77,11 @@ function MultilineText({ text }: { text: string }) {
 }
 
 function EscalationList({ response }: { response: QueryResponse }) {
+  const { t } = useLocale();
   if (response.escalation.length === 0) return null;
   return (
     <div className="mt-3 border-t border-border pt-3 text-sm">
-      <p className="mb-1 font-medium">Other places to go:</p>
+      <p className="mb-1 font-medium">{t("escalation.otherPlaces")}</p>
       <ul className="space-y-1">
         {response.escalation.map((link) => (
           <li key={link.url}>
@@ -98,8 +102,14 @@ function EscalationList({ response }: { response: QueryResponse }) {
 }
 
 export function AnswerCard({ response, headingId }: AnswerCardProps) {
+  const { locale, t } = useLocale();
+  // presentationFor() still owns color/border classes only (lib/modes.ts's
+  // one job); the display TEXT for a mode is a translation concern and comes
+  // from i18n.ts's modeBadgeLabel() instead, so the two never fight over
+  // which one is the "real" label for a mode.
   const presentation = presentationFor(response.mode);
   const isAnswer = isAnswerMode(response.mode);
+  const badgeText = modeBadgeLabel(response.mode, locale);
 
   return (
     <Card
@@ -109,17 +119,18 @@ export function AnswerCard({ response, headingId }: AnswerCardProps) {
     >
       <CardHeader className="pb-2">
         <Badge className={`${presentation.badgeClass} w-fit border-0`}>
-          {presentation.badge}
+          {badgeText}
         </Badge>
       </CardHeader>
       <CardContent>
         <h3 id={headingId} tabIndex={-1} className="sr-only">
-          {presentation.ariaLabel} answer
+          {t("answerHeading", { label: badgeText })}
         </h3>
         <MultilineText text={response.text} />
         <WhyStrip response={response} />
         <SourceCard citations={response.citations} />
         <EscalationList response={response} />
+        <BehindTheScenes response={response} />
         {response.disclaimer && (
           <p className="mt-3 border-t border-border pt-3 text-sm text-muted-foreground">
             {response.disclaimer}

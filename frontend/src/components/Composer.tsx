@@ -1,12 +1,17 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useLocale } from "@/hooks/useLocale";
 import type { AskStatus } from "@/types";
 
-// Mirrors guardrails/config.py::MAX_QUERY_CHARS (500). Duplicated as a plain
+// Mirrors guardrails/config.py::MAX_QUERY_CHARS (2000). Duplicated as a plain
 // number rather than imported — the two are different languages — but kept
 // in one place in this file so a backend change is one grep away from a fix
 // here, not a silent mismatch a user discovers via a 422.
-const MAX_QUERY_CHARS = 500;
+//
+// Raised from 500 after that limit was measured rejecting 2 of 13 real intake
+// questions outright; see guardrails/config.py and NOTES.md for why the cap
+// was an access-to-justice problem rather than a safety control.
+const MAX_QUERY_CHARS = 2000;
 
 interface ComposerProps {
   onSubmit: (question: string) => void;
@@ -14,6 +19,7 @@ interface ComposerProps {
 }
 
 export function Composer({ onSubmit, status }: ComposerProps) {
+  const { t } = useLocale();
   const [value, setValue] = useState("");
   const remaining = MAX_QUERY_CHARS - value.length;
   const overLimit = remaining < 0;
@@ -30,7 +36,7 @@ export function Composer({ onSubmit, status }: ComposerProps) {
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-2">
       <label htmlFor="composer-input" className="text-sm font-medium">
-        Ask a question about Delaware Courts self-help topics
+        {t("composer.label")}
       </label>
       <textarea
         id="composer-input"
@@ -38,7 +44,7 @@ export function Composer({ onSubmit, status }: ComposerProps) {
         onChange={(e) => setValue(e.target.value)}
         rows={3}
         autoComplete="off"
-        placeholder='For example: "what does PFA mean" or "how do I file a small claims case"'
+        placeholder={t("composer.placeholder")}
         className="w-full rounded-md border border-input bg-background p-3 text-base
                    focus-visible:outline-none"
         style={{ fontSize: "16px" }} // keeps iOS Safari from zooming on focus
@@ -47,14 +53,14 @@ export function Composer({ onSubmit, status }: ComposerProps) {
         <span
           className={`text-sm ${overLimit ? "text-[var(--destructive)]" : "text-muted-foreground"}`}
         >
-          {remaining} characters left
+          {t("composer.charsLeft", { n: remaining })}
         </span>
         <Button
           type="submit"
           disabled={!value.trim() || overLimit || isBusy}
           className="touch-target"
         >
-          {isBusy ? "Asking…" : "Ask"}
+          {isBusy ? t("composer.asking") : t("composer.ask")}
         </Button>
       </div>
     </form>
