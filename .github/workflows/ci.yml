@@ -21,14 +21,22 @@ jobs:
           python-version: "3.11"
           cache: pip
 
+      # All three requirement files, and the third one is not optional.
+      # requirements-api-dev.txt carries httpx, which nothing imports at
+      # runtime — only starlette.testclient.TestClient needs it. Leaving it out
+      # does not fail one test: it fails COLLECTION of every file that builds a
+      # TestClient (test_api, test_dashboard, test_privacy_notice,
+      # test_retention), so the suite reports errors rather than failures and
+      # the other 900-odd tests never run at all.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-api.txt
-          pip install pytest
+          pip install -r requirements.txt \
+                      -r requirements-api.txt \
+                      -r requirements-api-dev.txt
 
       # The real check. The previous version of this workflow ran `ls -R`, which
-      # passes whatever the state of the code. 19 test files exist; run them.
+      # passes whatever the state of the code. Run the tests instead.
       - name: Run test suite
         run: python -m pytest -q
 
