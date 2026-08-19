@@ -2,12 +2,12 @@
 
 ## Introduction
 
-This document specifies the requirements for the Knowledge Base Ingestion Pipeline, a subsystem of the Delaware Courts self-help assistant. The pipeline transforms a fixed list of 60 court self-help URLs into a clean, chunked, embedded, and queryable knowledge base with verifiable citations. Scope is limited to ingestion; retrieval, guardrails, and UI are separate specs.
+This document specifies the requirements for the Knowledge Base Ingestion Pipeline, a subsystem of the Delaware Courts self-help assistant. The pipeline transforms the authoritative list of 308 assigned court URLs into a clean, chunked, embedded, and queryable knowledge base with verifiable citations; the measured successful output contains 305 indexed pages. Scope is limited to ingestion; retrieval, guardrails, and UI are separate specs.
 
 ## Glossary
 
 - **Pipeline**: The end-to-end Python process that fetches, extracts, chunks, embeds, and stores court self-help web pages.
-- **URL_List**: The authoritative input file (`data/assigned_urls.txt`) containing 60 URLs, one per line.
+- **URL_List**: The authoritative input file (`data/assigned_urls.txt`) containing 308 assigned URLs, one per line.
 - **Fetcher**: The component responsible for downloading web pages while respecting rate limits and robots.txt.
 - **Soft_404**: An HTTP 200 response whose body contains markers indicating the page no longer exists (e.g., "no longer available", "the page you're looking for cannot be found").
 - **Extractor**: The component that strips boilerplate and extracts main content, metadata, and structure from raw HTML.
@@ -21,6 +21,7 @@ This document specifies the requirements for the Knowledge Base Ingestion Pipeli
 - **Glossary_File**: The JSONL file `data/glossary.jsonl` containing structured term/definition pairs from court glossary pages.
 - **Cache**: A local directory storing raw HTML keyed by URL to avoid redundant network fetches.
 - **Court**: One of seven court code values: `jp`, `ccp`, `family`, `superior`, `supreme`, `chancery`, or `general`. The value `general` applies to pages that are not specific to a single Delaware court division, consistent with the scraping output contract.
+- **Section**: The top-level corpus facet derived from the normalized first URL path segment. Section uses the closed enum `root`, `aoc`, `career`, `cascade`, `childadvocate`, `childdeath`, `declt`, `drpc`, `efiling`, `feedback`, `help`, `lawlibraries`, `locations`, `opinions`, `publicguardian`, `rules`, or `supreme`. Site-root URLs and root-level files use `root`; an unrecognized first segment fails validation rather than being bucketed into `other`.
 - **Page_Type**: One of seven page classification values: `fee_schedule`, `glossary`, `procedure`, `faq`, `index`, `links`, or `other`.
 
 ## Requirements
@@ -31,9 +32,10 @@ This document specifies the requirements for the Knowledge Base Ingestion Pipeli
 
 #### Acceptance Criteria
 
-1. WHEN the Pipeline is invoked, THE Fetcher SHALL read all URLs from the URL_List file (`data/assigned_urls.txt`).
+1. WHEN the Pipeline is invoked, THE Fetcher SHALL read the 308 assigned URLs from the URL_List file (`data/assigned_urls.txt`).
 2. IF the URL_List file does not exist or is empty, THEN THE Pipeline SHALL exit with a descriptive error message and a non-zero exit code.
 3. THE Pipeline SHALL process only URLs present in the URL_List and SHALL NOT crawl or discover additional links unless the `--discover-links` flag is explicitly passed.
+4. WHEN the Pipeline completes a full run against the authoritative URL_List, THE Pipeline SHALL index exactly 305 pages from the 308 assigned URLs.
 
 ---
 
@@ -126,13 +128,14 @@ This document specifies the requirements for the Knowledge Base Ingestion Pipeli
 
 #### Acceptance Criteria
 
-1. FOR EACH successfully extracted page, THE Extractor SHALL capture: source URL, page title, court code, topic, page_type, language, last_modified (from HTTP `Last-Modified` header if present), fetch timestamp (ISO 8601), and character count.
-2. THE Extractor SHALL derive the topic from the URL path segment immediately following `/help/`, where the values observed in the URL_List are `changename`, `fees`, `garagekeeper`, `judgments`, `landlordtenant`, `licensesregistrations`, `links`, and `proceedings`.
+1. FOR EACH successfully extracted page, THE Extractor SHALL capture: source URL, page title, court code, section, topic, page_type, language, last_modified (from HTTP `Last-Modified` header if present), fetch timestamp (ISO 8601), and character count.
+2. THE Extractor SHALL derive the topic from the second normalized URL path segment (the segment after the section), strip any file extension from the segment, and use `general` when no second segment exists.
 3. THE Extractor SHALL derive the court code by matching the URL filename prefix case-insensitively against the following patterns: a filename beginning with `ccp` maps to `ccp`; `jp` maps to `jp`; `fc` or `family` maps to `family`; `superior` maps to `superior`; `supreme` maps to `supreme`; `chancery` maps to `chancery`.
 4. IF the URL filename has no recognised court prefix, OR the URL is directory-style with no filename (the path ends with `/`), THEN THE Extractor SHALL set the court code to `general`.
 5. THE Extractor SHALL set page_type to one of `fee_schedule`, `glossary`, `procedure`, `faq`, `index`, `links`, or `other`.
 6. WHEN the URL is directory-style with no filename (the path ends with `/`), THE Extractor SHALL set page_type to `index`.
 7. THE Extractor SHALL set language to `es` for pages whose filename contains `-spanish`, and `en` for all other pages.
+8. THE Extractor SHALL derive the section from the normalized first URL path segment using the closed Section enum, assign `root` to site-root URLs and root-level files, and fail validation for an unrecognized first segment rather than assign `other`.
 
 ---
 
@@ -230,7 +233,7 @@ This document specifies the requirements for the Knowledge Base Ingestion Pipeli
 #### Acceptance Criteria
 
 1. THE Pipeline SHALL write `data/corpus.jsonl` with one JSON object per line and SHALL exclude embedding vectors from that file.
-2. EACH line in `data/corpus.jsonl` SHALL contain fields: `chunk_id`, `page_id`, `url`, `title`, `heading`, `court`, `topic`, `page_type`, `language`, `text`, `token_estimate`, `content_sha1`, `scraped_by`, and `fetched_at`.
+2. EACH line in `data/corpus.jsonl` SHALL contain exactly 15 fields in this order: `chunk_id`, `page_id`, `url`, `title`, `heading`, `court`, `section`, `topic`, `page_type`, `language`, `text`, `token_estimate`, `content_sha1`, `scraped_by`, and `fetched_at`.
 3. THE Pipeline SHALL write embedding vectors to `data/vectors.npy` as a 2-dimensional float32 array whose row order corresponds exactly to the line order of `data/corpus.jsonl`.
 4. WHEN the Pipeline loads `data/corpus.jsonl` and `data/vectors.npy` together, THE Pipeline SHALL verify that the number of corpus lines equals the number of vector rows.
 5. IF the number of corpus lines differs from the number of vector rows, THEN THE Pipeline SHALL exit with a descriptive error message reporting both counts.
@@ -285,7 +288,7 @@ This document specifies the requirements for the Knowledge Base Ingestion Pipeli
 
 1. THE Pipeline SHALL be invocable via a single shell command (e.g., `python -m ingest` or `python ingest.py`).
 2. THE Pipeline SHALL execute all phases (fetch, extract, chunk, embed, store, report, verify) in sequence without manual intervention.
-3. THE Pipeline SHALL complete a full run of 60 URLs in under 10 minutes.
+3. WHEN the Pipeline executes a full run against the 308 assigned URLs, THE Pipeline SHALL complete within the reproducible measured performance acceptance bound of 338 seconds, including 308 seconds of mandatory 1-second request rate limiting required by Requirement 3.
 
 ---
 

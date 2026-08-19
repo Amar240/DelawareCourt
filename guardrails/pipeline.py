@@ -56,8 +56,18 @@ from urllib.parse import unquote, urlparse
 
 from ingest import lookup as ingest_lookup
 
-from . import conversation, privacy_guard, ratelimit, redact, scope_guard
+from . import (
+    conversation,
+    gaps,
+    practical,
+    privacy_guard,
+    questionlog,
+    ratelimit,
+    redact,
+    scope_guard,
+)
 from .config import (
+    PRACTICAL_TOPICS,
     CASE_SPECIFIC_REFUSAL_TEXT,
     TOPIC_COURT_FALLBACK,
     DISCLAIMER_TEXT,
@@ -65,6 +75,7 @@ from .config import (
     ESCALATION_REFUSAL,
     GROUNDING_MIN_CONFIDENCE,
     REDACTION_FAILURE_TEXT,
+    SSN_WARNING_TEXT,
     REFUSAL_TEXT,
 )
 from .grounding import enforce_grounding
@@ -164,13 +175,15 @@ def _blocked(mode: str, text: str, warnings: list) -> GuardedResponse:
     )
 
 
-def guarded_answer(
+def _guarded_answer(
+    ctx: dict,
     query: str,
     client_id: str = "anonymous",
     top_k: int = 5,
     min_confidence: float = GROUNDING_MIN_CONFIDENCE,
     rate_limiter: "ratelimit.RateLimiter | None" = None,
     answer_fn=None,
+    retrieve_fn=None,
 ) -> GuardedResponse:
     """Run one query through every guardrail and, if nothing stops it, `answer_fn()`.
 
@@ -245,11 +258,32 @@ def guarded_answer(
     query_text = redacted.text
     entity_kinds = redact.kinds(redacted)
 
-    # Already redacted, so no second pass is needed on the way to the log.
+    # Requirement 4.7: an SSN earns an explicit warning, not just a silent
+    # substitution. The number is already gone by the time this is shown — the
+    # point of saying so is that the user stops sending it. Appended to the
+    # sanitizer's own warnings so it rides the existing response field and needs
+    # no new wire contract.
+    warnings = list(clean.warnings)
+    if "SSN" in entity_kinds:
+        warnings.append(SSN_WARNING_TEXT)
+
+    ctx["query"] = query_text
+    ctx["pii_kinds"] = entity_kinds
+
+    # The question text is NOT logged here, and that omission is deliberate.
+    #
+    # This line carries client_id. The question log (guardrails/questionlog.py)
+    # carries the question. Neither carries both, and they share no join key --
+    # not a request id, not a timestamp precise enough to pair them.
+    #
+    # Redaction already removed names, numbers and addresses, but a redacted
+    # question is not an anonymous one: "how do I get a PFA against my husband"
+    # identifies a situation, and attached to a client_id it identifies a
+    # person in it. The two stores are split so that no single log, subpoena or
+    # breach reconstructs the pair.
     logger.info(
-        "guardrail: query from client_id=%s: %r [pii: %s]%s",
+        "guardrail: request from client_id=%s [pii: %s]%s",
         client_id,
-        query_text,
         redact.summary(redacted),
         f" [warnings: {', '.join(clean.warnings)}]" if clean.warnings else "",
     )
@@ -270,7 +304,7 @@ def guarded_answer(
             citations=[],
             confidence=None,
             disclaimer=None,
-            warnings=clean.warnings,
+            warnings=warnings,
             escalation=[],
         )
 
@@ -293,7 +327,7 @@ def guarded_answer(
             client_id,
             third_party.reason,
         )
-        return _blocked("refusal", CASE_SPECIFIC_REFUSAL_TEXT, clean.warnings)
+        return _blocked("refusal", CASE_SPECIFIC_REFUSAL_TEXT, warnings)
 
     case_specific = privacy_guard.check_case_specific(query_text, entity_kinds=entity_kinds)
     if case_specific.blocked:
@@ -302,7 +336,7 @@ def guarded_answer(
             client_id,
             case_specific.reason,
         )
-        return _blocked("refusal", CASE_SPECIFIC_REFUSAL_TEXT, clean.warnings)
+        return _blocked("refusal", CASE_SPECIFIC_REFUSAL_TEXT, warnings)
 
     # --- Advice-shaped (spec sections 4 and 5) --------------------------------
     # No longer a short-circuit. Spec section 4's closing rule is explicit:
@@ -316,6 +350,25 @@ def guarded_answer(
     # is still called at most once per query either way — this branch and the
     # normal path below are mutually exclusive.
     scope = scope_guard.check_scope(query_text)
+
+    # --- Practical / ADA / interpreter basics (F1, requirements 13-15) -------
+    # Runs only when the scope guard did NOT fire. "Should I wear a suit so the
+    # judge believes me" is advice-shaped first and a dress-code question
+    # second; letting F1 claim it would answer the clothing question and ignore
+    # the part that needed refusing.
+    #
+    # `_practical_answer` returns None for any query F1 has no opinion on, which
+    # is almost all of them, and that costs one regex sweep. When it does claim
+    # a query it answers it entirely and `answer_fn` is never called — F1 does
+    # its own retrieval, because deciding whether the corpus supports a claim
+    # needs several records and `answer_fn` returns one.
+    if not scope.blocked:
+        practical_response = _practical_answer(
+            ctx, query_text, top_k=top_k, retrieve_fn=retrieve_fn,
+            warnings=warnings, client_id=client_id,
+        )
+        if practical_response is not None:
+            return practical_response
 
     try:
         raw_result = answer_fn(query_text, top_k=top_k)
@@ -372,7 +425,7 @@ def guarded_answer(
                 citations=citations,
                 confidence=grounded.get("confidence"),
                 disclaimer=DISCLAIMER_TEXT,
-                warnings=clean.warnings,
+                warnings=warnings,
                 escalation=[],
             )
 
@@ -385,7 +438,7 @@ def guarded_answer(
             "guardrail: advice-shaped -> refusal for client_id=%s (no court identified)",
             client_id,
         )
-        return _blocked("refusal", REFUSAL_TEXT, clean.warnings)
+        return _blocked("refusal", REFUSAL_TEXT, warnings)
 
     # --- Normal path ----------------------------------------------------------
     # Spec section 19: roughly 2-6 short sentences, and do not reproduce whole
@@ -404,8 +457,154 @@ def guarded_answer(
         citations=citations,
         confidence=grounded.get("confidence"),
         disclaimer=disclaimer,
-        warnings=clean.warnings,
+        warnings=warnings,
         escalation=list(_ESCALATION_BY_MODE.get(mode, [])),
+    )
+
+
+def guarded_answer(
+    query: str,
+    client_id: str = "anonymous",
+    top_k: int = 5,
+    min_confidence: float = GROUNDING_MIN_CONFIDENCE,
+    rate_limiter: "ratelimit.RateLimiter | None" = None,
+    answer_fn=None,
+    retrieve_fn=None,
+) -> GuardedResponse:
+    """Run one query through the guardrails, then record it to the question log.
+
+    The public entry point. Signature and return value are unchanged from
+    before the log existed, so no caller had to move.
+
+    The recording happens HERE rather than inside `_guarded_answer()` because
+    that function has eleven return paths -- rate limit, blocked input, failed
+    redaction, small talk, two privacy refusals, guidance, refusal, two service
+    failures, and the normal path. Logging at each one is eleven chances to
+    forget, and the one that gets forgotten in a later edit will be a new
+    branch, which is exactly the branch worth seeing. Logging around the call
+    is one place that cannot miss a case.
+
+    `ctx` is how the redacted text comes back out. The wrapper must not redact
+    the query itself: the guards routed on a specific redaction, and a second
+    pass here could produce different text, so the log would describe a
+    question the system never actually processed.
+
+    Nothing is recorded for a request that never got past sanitize or the rate
+    limiter -- there is no redacted text to record, and a malformed or
+    throttled request is not evidence of content demand.
+    """
+    # One id for this request, generated before anything runs so every store
+    # that needs one gets the same value. Random per request rather than derived
+    # from the caller: requirement 15.4 forbids a person-linkable identifier in a
+    # content gap, and an id computed from client_id would be exactly that.
+    ctx: dict = {"event_id": gaps.new_event_id()}
+    response = _guarded_answer(
+        ctx,
+        query,
+        client_id=client_id,
+        top_k=top_k,
+        min_confidence=min_confidence,
+        rate_limiter=rate_limiter,
+        answer_fn=answer_fn,
+        retrieve_fn=retrieve_fn,
+    )
+
+    if "query" in ctx:
+        # Fails soft by contract (see questionlog.py): a log write must never
+        # cost someone the answer they came for.
+        questionlog.record(
+            query_redacted=ctx["query"],
+            mode=response.mode,
+            confidence=response.confidence,
+            citations=response.citations,
+            pii_kinds=ctx.get("pii_kinds") or (),
+        )
+
+    return response
+
+
+def _practical_answer(ctx, query_text, top_k, retrieve_fn, warnings, client_id):
+    """F1's whole decision, or None if this is not an F1 question.
+
+    Separated from `_guarded_answer` because it is the only branch that does its
+    own retrieval, and because requirement 15's gap reporting has to happen on
+    exactly the abstention paths — keeping that in one function makes "did every
+    abstention log a gap" answerable by reading twenty lines instead of
+    auditing the whole router.
+    """
+    if practical.classify(query_text) is None:
+        return None
+
+    retrieve = retrieve_fn if retrieve_fn is not None else ingest_lookup.retrieve
+    try:
+        records = retrieve(query_text, top_k=max(top_k, 8))
+    except Exception:  # noqa: BLE001 - a retrieval failure is an abstention here
+        logger.exception("guardrail: practical retrieval failed for client_id=%s",
+                         client_id)
+        records = []
+
+    result = practical.evaluate(query_text, records)
+    if result.decision == "not_practical":
+        return None
+
+    ctx["practical_topic"] = result.topic
+
+    if result.decision == "answer":
+        logger.info(
+            "guardrail: practical answer (%s) for client_id=%s (court=%s)",
+            result.topic, client_id, result.court,
+        )
+        return GuardedResponse(
+            mode="retrieval",
+            text=result.text,
+            citations=result.citations,
+            confidence=result.confidence,
+            disclaimer=DISCLAIMER_TEXT,
+            warnings=warnings,
+            escalation=[],
+        )
+
+    if result.decision == "clarify":
+        # Requirement 13.4. Not an answer and not a refusal — a question back,
+        # because the honest response to "what are the hours" with no courthouse
+        # named is that it depends on which building.
+        logger.info(
+            "guardrail: practical clarify (%s) for client_id=%s", result.topic, client_id
+        )
+        return GuardedResponse(
+            mode="clarify",
+            text=result.text,
+            citations=result.citations,
+            confidence=None,
+            disclaimer=None,
+            warnings=warnings,
+            escalation=[],
+        )
+
+    # Abstention. Requirement 15.2: exactly one gap per event, and 15.9: a
+    # failed gap write leaves this response exactly as it is — `gaps.record`
+    # returns False rather than raising, and nothing below reads its result.
+    gaps.record(
+        event_id=ctx.get("event_id") or gaps.new_event_id(),
+        broad_topic=PRACTICAL_TOPICS[result.topic]["label"],
+        redacted_query=query_text,
+        gap_reason=result.gap_reason or "no_supporting_source",
+        route_category=result.family or "practical",
+        searched_courts=result.searched_courts,
+        identified_court=result.court,
+    )
+    logger.info(
+        "guardrail: practical abstain (%s/%s) for client_id=%s",
+        result.topic, result.gap_reason, client_id,
+    )
+    return GuardedResponse(
+        mode="abstain",
+        text=result.text,
+        citations=result.citations,
+        confidence=None,
+        disclaimer=None,
+        warnings=warnings,
+        escalation=list(_ESCALATION_BY_MODE.get("abstain", [])),
     )
 
 

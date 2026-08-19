@@ -1,24 +1,96 @@
-name: CI sanity check
+name: CI
 
-
-# Trigger of the workflow, runs on push and PR
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main", "amar/**"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
 
-# Define tasks
 jobs:
-  sanity-check:
+  test:
+    name: Tests and artifact integrity
     runs-on: ubuntu-latest
+
     steps:
-      # Step 1: Pull code from your repository into the runner
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # Step 2: Print repository structure
-      - name: Show repository structure
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
         run: |
-          echo "Repository contents:"
-          ls -R .
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-api.txt
+          pip install pytest
+
+      # The real check. The previous version of this workflow ran `ls -R`, which
+      # passes whatever the state of the code. 19 test files exist; run them.
+      - name: Run test suite
+        run: python -m pytest -q
+
+      # corpus.jsonl line i must correspond to vectors.npy row i. The two files are
+      # joined by row index alone, so a mismatch silently attaches every citation to
+      # the wrong text. Cheap to assert, catastrophic to miss.
+      - name: Verify corpus / vector row alignment
+        run: |
+          python - <<'PY'
+          import json, sys
+          import numpy as np
+          from ingest import store
+
+          lines = [json.loads(l) for l in open("data/corpus.jsonl", encoding="utf-8") if l.strip()]
+          with open("data/vectors.npy", "rb") as fh:
+              vectors = np.load(fh, allow_pickle=False)
+
+          problems = []
+          if len(lines) != vectors.shape[0]:
+              problems.append(f"row mismatch: corpus={len(lines)} vectors={vectors.shape[0]}")
+          if tuple(lines[0].keys()) != store.CORPUS_FIELDS:
+              problems.append("corpus schema does not match store.CORPUS_FIELDS")
+
+          uncitable = [c["chunk_id"] for c in lines if not c.get("url") or not c.get("title")]
+          if uncitable:
+              problems.append(f"{len(uncitable)} uncitable chunk(s): {uncitable[:5]}")
+
+          # A chunk carrying a soft-404 body means the fetcher's body-text detection
+          # regressed; the status code alone never catches these on this site.
+          markers = ("no longer available", "the page you're looking for cannot be found")
+          dead = [c["chunk_id"] for c in lines
+                  if any(m in c["text"].lower() for m in markers)]
+          if dead:
+              problems.append(f"{len(dead)} chunk(s) contain soft-404 text: {dead[:5]}")
+
+          print(f"corpus  : {len(lines)} chunks / {len({c['page_id'] for c in lines})} pages")
+          print(f"vectors : {vectors.shape}")
+          if problems:
+              print("\nFAILED:")
+              for p in problems:
+                  print(f"  - {p}")
+              sys.exit(1)
+          print("\nartifact integrity OK")
+          PY
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: cd frontend && npm ci
+
+      - name: Type-check and build
+        run: cd frontend && npm run build

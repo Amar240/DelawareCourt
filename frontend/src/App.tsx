@@ -5,7 +5,9 @@ import { QuickExit } from "@/components/QuickExit";
 import { Composer } from "@/components/Composer";
 import { MessageList } from "@/components/MessageList";
 import { EvidencePane } from "@/components/EvidencePane";
+import { Dashboard } from "@/components/Dashboard";
 import { useAsk } from "@/hooks/useAsk";
+import { useHashRoute } from "@/hooks/useHashRoute";
 import { LocaleProvider } from "@/hooks/useLocale";
 
 function AppContent() {
@@ -90,6 +92,22 @@ function AppContent() {
 // as a thin wrapper rather than folded into AppContent so the provider
 // boundary is visible at the top level, not buried.
 function App() {
+  const route = useHashRoute();
+
+  // One route, and it is deliberately not linked from the assistant. The
+  // dashboard is for the Administrative Office of the Courts, not for a
+  // self-represented litigant in the middle of asking about a PFA — putting
+  // "Content health" in their navigation would be clutter at best and a
+  // wrong turn at worst. It is reachable at #/dashboard, and gated by
+  // DASHBOARD_TOKEN when one is configured.
+  //
+  // Not wrapped in LocaleProvider: the assistant is bilingual because its
+  // users are, while this screen has one operator audience and translating
+  // "contextual prefix coverage" would be work with no reader.
+  if (route.startsWith("/dashboard")) {
+    return <Dashboard />;
+  }
+
   return (
     <LocaleProvider>
       <AppContent />

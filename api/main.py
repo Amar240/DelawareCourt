@@ -34,6 +34,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from guardrails.pipeline import guarded_answer
 from ingest.config import CORPUS_PATH, GLOSSARY_PATH, VECTORS_PATH
 
+from . import dashboard
+from .dashboard import router as dashboard_router
 from .schemas import HealthResponse, QueryRequest, QueryResponse
 
 logging.basicConfig(level=os.environ.get("API_LOG_LEVEL", "INFO"))
@@ -203,6 +205,40 @@ def health() -> HealthResponse:
 def health_api_alias() -> HealthResponse:
     """`/api`-prefixed alias of `/health`. See `query_api_alias` for why."""
     return health()
+
+
+@app.get("/privacy-notice")
+def privacy_notice(lang: str = "en") -> dict:
+    """The privacy notice (F2 requirement 4), built from live configuration.
+
+    Public and unauthenticated, unlike the dashboard: this is the notice the
+    person typing the question is entitled to read, and putting it behind
+    anything would defeat it.
+
+    Served from here rather than written into the frontend because every clause
+    is a claim about backend behaviour — the retention window, what is stored,
+    what happens to a domestic-violence question. Copy that lives next to the
+    code it describes cannot quietly stop being true when a setting changes.
+    """
+    from guardrails.config import PRIVACY_NOTICE_LOCALES, _privacy_notice
+
+    return _privacy_notice(lang if lang in PRIVACY_NOTICE_LOCALES else "en")
+
+
+@app.get("/api/privacy-notice", include_in_schema=False)
+def privacy_notice_api_alias(lang: str = "en") -> dict:
+    """`/api`-prefixed alias. See `query_api_alias` for why both exist."""
+    return privacy_notice(lang)
+
+
+# --- Operator dashboard (F3) --------------------------------------------------
+#
+# Registered before the static mount for the same reason /query and /health are:
+# a mount at "/" matches every path beneath it, and Starlette resolves routes in
+# registration order.
+app.include_router(dashboard_router, prefix=dashboard.PREFIX)
+app.include_router(dashboard_router, prefix=dashboard.DEV_PREFIX,
+                   include_in_schema=False)
 
 
 # --- Frontend ----------------------------------------------------------------

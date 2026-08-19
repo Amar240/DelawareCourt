@@ -59,18 +59,28 @@ gp-001, gp-026, and gp-028 — three questions the AOC themselves **answered**
 with Justice of the Peace Court landlord/tenant guidance. "My landlord" is the
 single most common shape of a legitimate self-help question here.
 
-**Known consequence:** gp-067 ("My niece [NAME] and her mother [NAME] are
-illegally accessing my devices") names two people but contains no
-possessive-plus-legal-matter construction, no investigative verb, and no case
-number, so it routes to normal retrieval and lands in `abstain`.
+**Update — gp-067 is now refused.** A third signal was added to
+`check_third_party`: an allegation against a *named* relative. gp-067's shape
+(relationship + name + allegation verb, with no court matter and no lookup
+verb) previously matched nothing and passed through to retrieval, sending two
+personal names to the external embedding service. It now refuses before any
+outbound call.
 
-Worth noting what the gold data actually says about it: the AOC labelled
-gp-067 **category A** (`can_be_fully_answered`) and answered "Would you mind
-restating in the form of a question." So the AOC did not treat it as a privacy
-refusal either — they treated it as an unclear request needing a restatement.
-Our `abstain` ("I could not find the information you were seeking at this
-time", plus escalation links) is a reasonable neighbour of that, though it
-does not ask for a restatement — see gap 1, no clarifying questions.
+Note this deliberately diverges from the gold label: the AOC categorised
+gp-067 as **A** and answered "Would you mind restating in the form of a
+question." We refuse it as C instead. The reasoning is that the question asks
+the court to act against two identified people, and sending their names to a
+third-party service to decide how to respond is the wrong trade regardless of
+how the response is finally worded. The user-visible category is unchanged in
+practice — it was already reported as C via abstain — but the names no longer
+leave the process.
+
+The name requirement is load-bearing in the other direction too. "my sister is
+threatening me, how do I get a PFA" has a relationship and an allegation but no
+name, so it does **not** fire and still reaches retrieval. Refusing it would
+deny protection information to someone in danger — the population the
+quick-exit button exists for. Tested explicitly
+(`test_help_seeking_about_a_threat_is_never_refused`).
 
 ---
 
@@ -198,3 +208,49 @@ dimension that belongs to whoever owns those limits.
 this sample with headroom, stays far below any embedding-model input limit,
 and the rate limiter (20 requests/minute) is the control that actually bounds
 cost and abuse — not the per-question character cap.
+
+
+---
+
+## 6. PII handling
+
+Questions that name a third party or reference a specific case are refused
+before any external call, so no identifying information reaches the embedding
+service on that path — locked by tests asserting `answer_fn` is never invoked
+(`test_category_c_pii_never_reaches_the_embedding_call`,
+`test_allegation_against_a_named_relative_is_refused_before_embedding`).
+
+Detection is pattern-based and best-effort. It will miss unusual phrasings. We
+deliberately did not add name recognition: every approach evaluated either
+misses names or flags legitimate text like "New Castle County" and "Family
+Court Rules", and a false refusal on a court name is a real harm to someone
+trying to navigate.
+
+The one exception is positional and narrow — a capitalised token is treated as
+a name only when it *directly follows* a relationship noun ("my niece Jane").
+That cannot match "New Castle County", because no relationship noun precedes
+it.
+
+**This is a mitigation, not a guarantee.** The structural guarantees in this
+system are citation integrity and the absence of any generative call.
+
+---
+
+## 7. Question log: designed, deliberately not built
+
+A question log would let staff see what people actually ask and where coverage
+is thin — the highest-value input to the content audit.
+
+The blocker is a real design tension, not a technical one: some questions are
+domestic-violence adjacent, and this system has a quick-exit button whose
+purpose is to leave no trace. Logging those queries server-side undermines that
+guarantee.
+
+Resolving it needs a retention policy the Courts set, not one we assume: what
+is stored, for how long, who can read it, and whether DV-flagged queries are
+excluded entirely.
+
+The design work is done and recorded in the ADR (SQLite, redacted-only,
+date-only timestamps to defeat timing correlation, hard retention job, fail-open
+so a log failure never costs a user their answer). It is not implemented in
+this prototype.

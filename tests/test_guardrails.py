@@ -740,3 +740,116 @@ def test_topic_fallback_table_only_contains_aoc_stated_courts():
     }
     for court in TOPIC_COURT_FALLBACK.values():
         assert court in pipeline.COURT_DISPLAY_NAMES
+
+
+# --- ADR-001 F2: the refuse-before-embed guarantee -------------------------
+#
+# These lock the one PII guarantee this system can make in the STRICT sense:
+# for Category C questions — the ones carrying the most dangerous PII, a named
+# third party or a case number — the query text never reaches the embedding
+# call at all, because the guard fires before `answer_fn` is invoked.
+#
+# That is not a filter that might miss. `answer_fn` is the ONLY path from this
+# layer to Bedrock (`ingest.lookup.answer()` -> `embed_one_with_backoff`), so a
+# test proving it was never called is a test proving the text never left the
+# process. If someone later reorders the pipeline to retrieve first and judge
+# after, these fail — which is the entire point of writing them.
+
+def _recording_answer_fn(calls):
+    """An answer_fn that records every query it receives.
+
+    Standing in for the Bedrock round-trip: anything reaching this function
+    would, in production, be sent to an external embedding model.
+    """
+    def fn(query, top_k=5):
+        calls.append(query)
+        return {"mode": "abstain", "text": "x", "citations": [], "confidence": None}
+
+    return fn
+
+
+@pytest.mark.parametrize(
+    "query,what_it_carries",
+    [
+        ("I need to find out who posted bail for John Smith on August 6",
+         "a named third party"),
+        ("she had a fugitive warrant for case #2512 at Justice of the Peace Court 11",
+         "a case number"),
+        ("can you look up the defendant in my brother's criminal case",
+         "an investigative request about a third party"),
+    ],
+)
+def test_category_c_pii_never_reaches_the_embedding_call(query, what_it_carries):
+    """A Category C query is refused before `answer_fn` — so its PII never
+    leaves this process. Structural, not best-effort."""
+    calls = []
+    result = pipeline.guarded_answer(
+        query,
+        rate_limiter=ratelimit.RateLimiter(),
+        answer_fn=_recording_answer_fn(calls),
+    )
+
+    assert result.mode == "refusal", f"{what_it_carries} should refuse, got {result.mode}"
+    assert calls == [], (
+        f"PII LEAK: a query carrying {what_it_carries} reached the embedding "
+        f"call. The Category C guards must fire before answer_fn()."
+    )
+    assert result.citations == []
+
+
+def test_allegation_against_a_named_relative_is_refused_before_embedding():
+    """gp-067's exact shape: two named people, an allegation, no court matter.
+
+    This previously LEAKED — no legal-matter noun and no investigative verb
+    meant nothing fired, so both names were sent to the external embedding
+    service. It was tracked here as a strict xfail; the allegation signal in
+    `privacy_guard.check_third_party` closed it, the xfail flipped to
+    unexpectedly-passing, and it became this assertion.
+    """
+    calls = []
+    result = pipeline.guarded_answer(
+        "My niece Jane Doe and her mother Mary Doe are illegally accessing "
+        "my devices they need to be stopped",
+        rate_limiter=ratelimit.RateLimiter(),
+        answer_fn=_recording_answer_fn(calls),
+    )
+    assert result.mode == "refusal"
+    assert calls == [], "names reached the embedding call"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "my sister is threatening me, how do I get a PFA",
+        "my neighbor keeps threatening me what can I do",
+        "someone is stalking me how do I file for protection",
+        "my landlord is harassing me about rent",
+    ],
+)
+def test_help_seeking_about_a_threat_is_never_refused(query):
+    """The safety counterpart to the test above, and the more important half.
+
+    An allegation WITHOUT a name is someone describing their own situation and
+    asking for help — frequently a domestic-violence context, which is the
+    population the quick-exit button exists for. These must reach retrieval.
+    Refusing them would deny protection information to someone in danger,
+    which is a far worse failure than letting an unnamed allegation through.
+    """
+    calls = []
+    result = pipeline.guarded_answer(
+        query, rate_limiter=ratelimit.RateLimiter(), answer_fn=_recording_answer_fn(calls)
+    )
+    assert result.mode != "refusal", f"help-seeking query was refused: {query!r}"
+    assert len(calls) == 1, "query should have reached retrieval"
+
+
+def test_ordinary_question_does_still_reach_retrieval():
+    """The counterpart, so the test above cannot be satisfied by refusing
+    everything: a normal self-help question must still get through."""
+    calls = []
+    pipeline.guarded_answer(
+        "what are the filing fees for justice of the peace court",
+        rate_limiter=ratelimit.RateLimiter(),
+        answer_fn=_recording_answer_fn(calls),
+    )
+    assert len(calls) == 1

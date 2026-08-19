@@ -319,6 +319,67 @@ def answer(
     return _retrieval_response(corpus_lines[row_index], score)
 
 
+def retrieve(
+    query: str,
+    top_k: int = DEFAULT_TOP_K,
+    corpus_path: str = CORPUS_PATH,
+    vectors_path: str = VECTORS_PATH,
+    model_id: str | None = None,
+) -> list[dict]:
+    """The top `top_k` corpus chunks for `query`, each with its cosine `score`.
+
+    `answer()` returns the single best chunk, which is the right shape for
+    "answer this question" and the wrong shape for "decide whether the corpus
+    supports this claim at all". F1's practical and ADA rules need the latter:
+    they have to see whether several retrieved records agree, whether they
+    describe different courthouses, and whether any of them actually contains
+    the requested topic rather than merely scoring near it.
+
+    Deliberately NOT threshold-filtered. The caller decides what counts as
+    support — `guardrails.practical` requires a record to contain topic
+    evidence, which is a stricter and more honest test than a similarity floor,
+    and applying the floor here first would discard records before that test
+    could run.
+
+    Returns `[]` on any failure — a missing model, an embedding error, a
+    zero-norm query, an unreadable corpus. Same posture as `answer()`: a
+    retrieval problem degrades to "nothing found", never to an exception on a
+    live request.
+    """
+    if model_id is None:
+        try:
+            model_id = embedder.discover_model()
+        except Exception as exc:  # noqa: BLE001 - degrade, do not raise
+            print(f"[lookup] model discovery failed: {exc}", file=sys.stderr)
+            return []
+
+    try:
+        query_vector = embedder.embed_one_with_backoff(query, model_id)
+    except EmbeddingError as exc:
+        print(f"[lookup] query embedding failed: {exc}", file=sys.stderr)
+        return []
+
+    query_norm = float(np.linalg.norm(np.asarray(query_vector, dtype=store.VECTOR_DTYPE)))
+    if query_norm == 0.0:
+        return []
+
+    try:
+        corpus_lines, vectors = store.load_corpus_and_vectors(corpus_path, vectors_path)
+    except SystemExit as exc:
+        # `load_corpus_and_vectors` treats a row misalignment as fatal, which is
+        # right for `python -m ingest` and wrong inside a request. Caught here
+        # rather than left to `guardrails.pipeline`, so a practical-topic query
+        # degrades to an abstention like any other unsupported one instead of
+        # surfacing as a service outage.
+        print(f"[lookup] corpus unusable: {exc}", file=sys.stderr)
+        return []
+
+    return [
+        {**corpus_lines[row_index], "score": float(score)}
+        for row_index, score in store.search(query_vector, top_k=top_k, vectors=vectors)
+    ]
+
+
 # --- CLI -----------------------------------------------------------------------
 
 def _format_citation(citation: dict) -> str:

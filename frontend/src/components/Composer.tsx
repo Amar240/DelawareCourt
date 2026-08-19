@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { PrivacyNoticeLink } from "@/components/PrivacyNotice";
 import { useLocale } from "@/hooks/useLocale";
 import type { AskStatus } from "@/types";
 
@@ -49,12 +50,19 @@ export function Composer({ onSubmit, status }: ComposerProps) {
                    focus-visible:outline-none"
         style={{ fontSize: "16px" }} // keeps iOS Safari from zooming on focus
       />
-      <div className="flex items-center justify-between">
-        <span
-          className={`text-sm ${overLimit ? "text-[var(--destructive)]" : "text-muted-foreground"}`}
-        >
-          {t("composer.charsLeft", { n: remaining })}
-        </span>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col gap-0.5">
+          <span
+            className={`text-sm ${overLimit ? "text-[var(--destructive)]" : "text-muted-foreground"}`}
+          >
+            {t("composer.charsLeft", { n: remaining })}
+          </span>
+          {/* F2 requirement 4.6: the link lives inside the query-entry
+              container, not in a page footer. It belongs next to the box where
+              someone is about to type the thing it warns them about — a notice
+              they have to go looking for is one they read after the fact. */}
+          <PrivacyNoticeLink />
+        </div>
         <Button
           type="submit"
           disabled={!value.trim() || overLimit || isBusy}

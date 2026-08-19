@@ -17,6 +17,11 @@ export type AnswerMode =
   // carries a real citation and real navigation help.
   | "guidance"
   | "refusal"
+  // F1 requirement 13.4: the practical answer differs by courthouse and the
+  // question named none, so the response is a question back rather than a
+  // guess. An answer mode, not a system notice — the assistant understood
+  // perfectly and needs one more thing.
+  | "clarify"
   | "abstain";
 
 // `small_talk` is grouped here for its VISUAL treatment (the neutral tint the

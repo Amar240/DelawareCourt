@@ -128,3 +128,53 @@ GLOSSARY_IDENTIFIERS = ("ccpglossary", "fcglossary", "jpglossary")
 # Operator first name, lowercase (contract §1). Stamped on every page record,
 # glossary entry, chunk, and broken-link row so format problems trace to a person.
 SCRAPED_BY = "amarnath"
+
+
+# --- Plain-language watchlist (F3 content health) -----------------------------
+# Court vocabulary a member of the public is likely to hit on courts.delaware.gov
+# without already knowing what it means. `ingest.audit.watchlist_gaps()` reports,
+# for each of these, how many indexed pages USE the word versus whether anything
+# indexed EXPLAINS it.
+#
+# This list is hand-maintained, and that is a deliberate choice rather than a
+# shortcut. Automatic discovery was tried first and rejected: ranking corpus
+# vocabulary by page count surfaced "office" (184 pages), "hours" (107),
+# "Wilmington" (84) and "Dover" (72) — navigation furniture and place names, not
+# jargon. Restricting candidates to words the Courts use inside their own
+# glossary definitions did no better, and it missed "prothonotary" entirely,
+# because the glossary never uses that word either. Separating legal register
+# from ordinary English needs a general-language frequency model, which is a
+# dependency this project should not take on for a dashboard panel.
+#
+# Multi-word entries are matched as phrases. Matching is word-boundary and
+# case-insensitive, so "file" does not match "filed".
+GLOSSARY_WATCHLIST = (
+    # court and officer names people are told to visit without explanation
+    "prothonotary", "register in chancery", "register of wills", "court of chancery",
+    "justice of the peace", "court of common pleas", "commissioner", "magistrate",
+    "bailiff", "alderman's court",
+    # procedure
+    "praecipe", "capias", "recognizance", "arraignment", "case review",
+    "preliminary hearing", "continuance", "docket", "summons", "subpoena",
+    "service of process", "default judgment", "writ of possession", "garnishment",
+    "attachment", "levy", "replevin", "summary possession", "voir dire",
+    "nolo contendere", "nolle prosequi", "remand", "stipulation", "deposition",
+    "interrogatories", "affidavit", "pleading", "expungement", "pardon",
+    # money and access
+    "filing fee", "fee waiver", "in forma pauperis", "restitution", "bond",
+    "bail", "lien", "escheat",
+    # family
+    "custody", "visitation", "child support", "alimony", "divorce", "annulment",
+    "guardianship", "guardian ad litem", "adoption",
+    "termination of parental rights", "name change",
+    # protection from abuse
+    "protection from abuse", "protective order", "no contact order",
+    # self-representation and accommodations
+    "pro se", "interpreter", "ada accommodation", "dress code", "small claims",
+    "landlord tenant", "mediation", "arbitration",
+)
+
+# A watchlist term is only reported once this many indexed pages use it. Below
+# the floor, "nothing explains it" is not evidence of anything — the site barely
+# mentions it, so nobody is being sent looking.
+WATCHLIST_MIN_PAGES = 3

@@ -12,8 +12,8 @@ sanitizing and passes the *redacted* string to every stage after it, including
 cannot receive a case number, phone number, email address, or SSN, because the only
 string handed to it is the one that came out of here.
 
-**Typed placeholders, never deletion.** `[NAME]`, `[CASE_NUMBER]` — not `""`. The shape
-of the question is what routes it: "who posted bail for [NAME]" still matches
+**Typed placeholders, never deletion.** `[PERSON_NAME]`, `[CASE_NUMBER]` — not `""`. The
+shape of the question is what routes it: "who posted bail for [PERSON_NAME]" still matches
 `INVESTIGATIVE_LOOKUP_PATTERNS`, and deleting the name would destroy the very signal the
 privacy guard needs. Redaction and the privacy guard are one mechanism, not two.
 
@@ -23,9 +23,13 @@ safe. There is deliberately no path that returns `ok=True` with some spans appli
 others dropped.
 
 PROTOTYPE: regex detection, and it is imperfect by construction. Novel formats and
-unusual spellings will slip. Personal-NAME detection is **not** implemented here — see
-Docs/F2_SPEC.md §6 for why a naive capitalised-token rule would redact "Court of Common
-Pleas" and destroy retrieval. Do not describe this module as complete.
+unusual spellings will slip.
+
+Personal names and street addresses come from `names.py` rather than from a pattern in
+this module, because they are the two types a shape-based rule cannot do without
+breaking retrieval — see that module's docstring. Requirement 4.1 requires the privacy
+notice to say detection can both miss PII and misclassify non-PII, and that is an
+accurate description of this module. Do not describe it as complete.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from . import names
 from .config import REDACTION_PATTERNS, REDACTION_PLACEHOLDERS
 
 # A redaction that balloons or collapses the text has gone wrong in a way no individual
@@ -126,6 +131,24 @@ def redact(raw: str) -> Redacted:
                 )
     except (re.error, KeyError, TypeError) as exc:
         return _fail(f"detector failure: {type(exc).__name__}: {exc}")
+
+    # Names and addresses (F2 steps 5-6). Kept out of REDACTION_PATTERNS because
+    # neither is a shape: see names.py for why there is no capitalised-token rule.
+    #
+    # A `NameDetectionError` means Comprehend was enabled and could not answer.
+    # That fails the request closed (requirement 1.4) rather than falling back to
+    # the cue patterns — a silent downgrade from real NER to eight regexes is a
+    # privacy regression no operator would ever see.
+    try:
+        for start, end, kind in names.detect(raw):
+            spans.append(
+                Entity(kind=kind, placeholder=REDACTION_PLACEHOLDERS[kind],
+                       start=start, end=end, detector=f"names:{kind.lower()}")
+            )
+    except names.NameDetectionError as exc:
+        return _fail(f"name detector failure: {exc}")
+    except KeyError as exc:
+        return _fail(f"no placeholder configured for kind {exc}")
 
     if not spans:
         return Redacted(text=raw, entities=(), ok=True)

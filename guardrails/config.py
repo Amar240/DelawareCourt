@@ -239,7 +239,7 @@ THIRD_PARTY_ALLEGATION_RELATIONS = (
 #
 # No trailing `\b`: after "[NAME]" the final character is "]", and a word
 # boundary needs a word character on one side, so `\b` could never match there.
-THIRD_PARTY_NAME_TOKEN = r"(?-i:(?:\[NAME\]|[A-Z][a-z]+))"
+THIRD_PARTY_NAME_TOKEN = r"(?-i:(?:\[PERSON_NAME\]|[A-Z][a-z]+))"
 
 THIRD_PARTY_ALLEGATION_VERBS = (
     r"illegally|hack(?:ing|ed)?|steal(?:ing)?|stole|harass(?:ing|ed|ment)?|"
@@ -490,13 +490,18 @@ REDACTION_PATTERNS = {
 
 # kind -> placeholder. Written once so the literal "[CASE_NUMBER]" appears in
 # exactly one place; the guards match on kind, never on the rendered string.
+#
+# The strings are the ones requirement 2 names, character for character —
+# `[PERSON_NAME]` and `[DOCKET_NUMBER]`, not the shorter `[NAME]`/`[DOCKET]`
+# this started with. The dict keys stay short because they are internal kinds
+# that the guards switch on; only the rendered placeholder is a contract.
 REDACTION_PLACEHOLDERS = {
     "SSN": "[SSN]",
     "PHONE": "[PHONE]",
     "EMAIL": "[EMAIL]",
     "CASE_NUMBER": "[CASE_NUMBER]",
-    "DOCKET": "[DOCKET]",
-    "NAME": "[NAME]",
+    "DOCKET": "[DOCKET_NUMBER]",
+    "NAME": "[PERSON_NAME]",
     "ADDRESS": "[ADDRESS]",
     "DOB": "[DOB]",
 }
@@ -507,3 +512,395 @@ REDACTION_FAILURE_TEXT = (
     "That question couldn't be processed. Please try rephrasing it without "
     "personal details such as names, case numbers, or contact information."
 )
+
+
+# --- Question log (F3) --------------------------------------------------------
+# What people ask, and whether we could answer it. The abstentions are the
+# product: each one is a page the Courts' site does not have, evidenced by
+# demand rather than guessed at.
+#
+# The record deliberately carries NO client identifier. The application log has
+# client_id but not the question; this log has the question but not the client.
+# They share no join key, so neither store alone links a person to what they
+# asked. That matters because some of these questions are about domestic
+# violence, and a log that connects the two is a record that can be subpoenaed
+# or read by the wrong person. See guardrails/questionlog.py for the full note.
+QUESTION_LOG_ENABLED = True
+QUESTION_LOG_PATH = "data/logs/question_log.jsonl"
+
+# Long enough to see a seasonal pattern, short enough that the file is not a
+# standing archive. Purge is a scheduled job (`questionlog.purge_expired()`),
+# not something a request pays for.
+QUESTION_LOG_RETENTION_DAYS = 30
+
+# Shown in the dashboard, not to the person asking — it describes the store, and
+# a privacy notice on a question box mostly teaches people to distrust it.
+QUESTION_LOG_NOTICE = (
+    "Questions are stored with personal details already removed, and with no "
+    "identifier linking them to who asked. Entries older than "
+    f"{QUESTION_LOG_RETENTION_DAYS} days are deleted."
+)
+
+
+# --- Practical and ADA basics (F1) ---------------------------------------------
+#
+# Requirements 13, 14 and 15 all turn on one distinction, so it is worth being
+# explicit about it here rather than in nine places below:
+#
+#   `query`    — does the USER appear to be asking about this topic
+#   `evidence` — does a RETRIEVED PAGE actually contain this topic
+#
+# They are separate pattern sets because retrieval similarity is not support.
+# "What is the dress code at Family Court" will always retrieve *something* —
+# cosine search returns its best five rows whether or not any of them mentions
+# clothing. Requirement 13.1 says a practical claim must rest on a source record
+# that "directly supports the claim", and the only mechanical reading of that is:
+# the record has to contain the topic. So a record is support only if it matches
+# the `evidence` set, and a topic with no matching record abstains no matter how
+# confident the similarity score was.
+#
+# `varies_by_courthouse` drives requirement 13.4 — when it is true and the user
+# named no courthouse but the supporting records span more than one, the answer
+# is a question back, not a guess about which building they meant.
+#
+# The counts in each comment are measured against the 306-page indexed corpus,
+# not estimated. Two topics come out at or near zero, and that is a finding
+# rather than a defect in the patterns: the Assistant must abstain on them and
+# log the gap, which is exactly what requirement 15 is for.
+
+PRACTICAL_TOPICS = {
+    # 4 supporting pages, across general / ccp / jp — so it varies.
+    "building_access": {
+        "family": "practical",
+        "label": "building access",
+        "varies_by_courthouse": True,
+        "query": r"\b(?:wheelchair|accessible|step[- ]free|ramp)\b.{0,20}\b(?:access|entrance|entry)\b|\bwhich (?:door|entrance)\b|\bpublic entrance\b|\bhow do i (?:get|enter) into the (?:building|courthouse)\b",
+        "evidence": r"\bwheelchair (?:access(?:ible)?|ramp|entrance)\b|\baccessible entrance\b|\bpublic entrance is\b|\benter (?:through|at) the\b",
+    },
+    "ada_accommodation": {
+        "family": "ada",
+        "label": "ADA accommodations",
+        "varies_by_courthouse": False,
+        "query": r"\bADA\b|\baccommodation\b|\bdisab(?:led|ility|ilities)\b|\bwheelchair\b|\bhearing (?:impaired|loss)\b|\bassistive listening\b|\bsign language\b|\bservice (?:dog|animal)\b",
+        # Service and facility animals belong here rather than under
+        # `items_to_bring`: a guide dog is an accommodation, and the corpus
+        # carries a Facility Dog Request Form page that says so.
+        "evidence": r"\bADA\b|\bAmericans with Disabilities\b|\breasonable accommodation\b|\baccommodation request\b|\bdisabilit(?:y|ies)\b|\bassistive listening\b|\bsign language\b|\b(?:service|facility|guide) (?:animals?|dogs?)\b",
+    },
+    "interpreter": {
+        "family": "interpreter",
+        "label": "court interpreters",
+        "varies_by_courthouse": False,
+        "query": r"\binterpreter\b|\btranslator\b|\bdon'?t speak english\b|\bspeak spanish\b|\blanguage (?:help|access|services)\b|\bhow do i get (?:a )?(?:an )?interpret",
+        # Narrowed to the REQUESTING frame. A bare \binterpreter\b also matches
+        # the Court Interpreter Program's continuing-education FAQ, which is
+        # written for working interpreters about their own training credits —
+        # real topic evidence, useless to someone who needs one in court.
+        "evidence": r"\b(?:request|requesting|need|needs|provide[sd]?|providing|arrange|assign|obtain)\b[^.]{0,60}\binterpreter\b|\binterpreter\b[^.]{0,60}\b(?:will be provided|is provided|free of charge|at no cost|request)\b|\binterpretation services\b|\blanguage access\b",
+    },
+    "dress_code": {
+        "family": "practical",
+        "label": "courtroom dress",
+        "varies_by_courthouse": True,
+        "query": r"\bdress code\b|\bwhat (?:should|do) i wear\b|\bwear\b|\battire\b|\bclothing\b|\bshorts\b|\bhat\b|\bflip[- ]?flops\b|\btank top\b|\bjeans\b",
+        "evidence": r"\bdress code\b|\bdress(?:ed)? appropriat|\battire\b|\bshorts\b|\btank tops?\b|\bflip[- ]?flops\b|\bhats? (?:are|may|must|should)\b",
+    },
+    "courtroom_conduct": {
+        "family": "practical",
+        "label": "courtroom conduct",
+        "varies_by_courthouse": True,
+        "query": r"\bcourtroom (?:conduct|behavio(?:u)?r|etiquette|decorum|rules)\b|\bhow should i (?:act|behave)\b|\bstand (?:up )?when\b|\baddress the judge\b|\bcall the judge\b",
+        "evidence": r"\bcourtroom (?:conduct|behavio(?:u)?r|decorum|etiquette|rules)\b|\bstand when the (?:judge|court)\b|\baddress the judge as\b|\bdo not (?:talk|speak|interrupt)\b|\bsilence (?:your|all) (?:cell ?)?phones?\b",
+    },
+    "security_screening": {
+        "family": "practical",
+        "label": "security screening",
+        "varies_by_courthouse": True,
+        "query": r"\bsecurity\b|\bmetal detector\b|\bscreen(?:ed|ing)\b|\bsearched\b|\bx-?ray\b",
+        "evidence": r"\bsecurity (?:screening|checkpoint|check|officers?)\b|\bmetal detectors?\b|\bscreened\b|\bx-?ray\b|\bcapitol police\b",
+    },
+    "parking": {
+        "family": "practical",
+        "label": "parking",
+        "varies_by_courthouse": True,
+        "query": r"\bpark(?:ing)?\b|\bwhere (?:do|can) i park\b|\bgarage\b|\bmeter\b",
+        "evidence": r"\bparking\b|\bparking (?:garage|lot|meter|deck)\b|\bgarage\b",
+    },
+    "courthouse_hours": {
+        "family": "practical",
+        "label": "courthouse hours",
+        "varies_by_courthouse": True,
+        "query": r"\bhours\b|\bwhat time (?:does|do|is)\b|\bwhen (?:does|do) .{0,20}\b(?:open|close)\b|\bopen(?:ing)? time\b|\bclosing time\b",
+        "evidence": r"\bhours (?:of operation|are|:)\b|\boffice hours\b|\bopen (?:at|from|monday|weekdays)\b|\b\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\b",
+    },
+    "items_to_bring": {
+        "family": "practical",
+        "label": "what to bring",
+        "varies_by_courthouse": True,
+        "query": r"\bwhat (?:should|do) i bring\b|\bbring\b|\bcan i (?:bring|take)\b|\ballowed to (?:bring|carry)\b|\bcell ?phone\b|\bprohibited items?\b",
+        "evidence": r"\bbring (?:with you|the following|your)\b|\bwhat to bring\b|\bmust bring\b|\bprohibited items?\b|\bnot (?:allowed|permitted) (?:in|inside)\b|\bcell ?phones?\b|\bweapons?\b",
+    },
+}
+
+# The courthouses and courts a user might name, mapped to the corpus `court`
+# facet. Values are the facet strings `ingest/extractor.py` assigns, so a match
+# here can be compared directly against a retrieved record without a lookup
+# table in between. Buildings map to "general" because that is the facet the
+# Administrative Office of the Courts' own facility pages carry.
+COURTHOUSE_ALIASES = {
+    r"\bjustice of the peace\b|\bJP court\b|\bJP\b": "jp",
+    r"\bcourt of common pleas\b|\bcommon pleas\b|\bCCP\b": "ccp",
+    r"\bfamily court\b": "family",
+    r"\bsuperior court\b": "superior",
+    r"\bcourt of chancery\b|\bchancery\b": "chancery",
+    r"\bsupreme court\b": "supreme",
+    r"\bkent county courthouse\b|\bleonard l\.? williams\b|\bjustice center\b|\bnew castle county courthouse\b|\bsussex county courthouse\b": "general",
+}
+
+# What the user is told when the corpus has nothing. Requirement 15.1: state the
+# lack of support, invent nothing. It names no policy, no phone number and no
+# "you should" — every one of those would be the invented operational guidance
+# the requirement exists to prevent.
+PRACTICAL_ABSTAIN_TEXT = (
+    "I don't have a Delaware Courts page that covers that, so I'd rather not "
+    "guess — courthouse rules differ by building and getting this wrong could "
+    "cost you a trip. Please call the courthouse you're visiting, or check the "
+    "Self-Help Center."
+)
+
+# Requirement 13.5 and 14.6: retrieved sources disagree. Distinct from "no
+# source", because the honest thing to say is different — we have pages, they
+# do not agree, and picking one would be inventing certainty.
+PRACTICAL_CONFLICT_TEXT = (
+    "The pages I have give different answers to that, and I can't tell which "
+    "one applies to you. Please call the courthouse you're visiting so you get "
+    "the current rule for that building."
+)
+
+# Requirement 13.4: the information varies by courthouse and the question named
+# none. Asking is the correct response; picking a courthouse is not.
+PRACTICAL_CLARIFY_TEXT = (
+    "That depends on which courthouse you're going to — the rules aren't the "
+    "same at every building. Which court or courthouse do you mean?"
+)
+
+# Requirement 15: gap reporting.
+GAP_LOG_ENABLED = True
+GAP_LOG_PATH = "data/logs/content_gaps.jsonl"
+GAP_LOG_RETENTION_DAYS = 90
+
+# Requirement 15.8: a gap raised from a domestic-violence question stores this
+# marker instead of the question text. The redactor already removed names and
+# numbers, but "how do I get a PFA against my husband" is identifying in a way
+# no redactor can fix, and a content gap does not need the sentence to be
+# actionable — "someone asked about protection from abuse and we had nothing"
+# is the whole finding.
+SENSITIVE_TEXT_WITHHELD = "[withheld: sensitive question]"
+
+SENSITIVE_DV_PATTERNS = (
+    r"\bPFA\b|\bprotection from abuse\b|\bprotective order\b|\brestraining order\b",
+    r"\bdomestic violence\b|\bdomestic abuse\b|\bfamily violence\b",
+    r"\babus(?:e|ed|er|ive)\b|\bbatter(?:ed|er)\b|\bstalk(?:er|ing|ed)\b",
+    r"\bno[- ]contact order\b|\bsafe ?house\b|\bshelter\b|\bfleeing\b",
+    r"\b(?:he|she|they|husband|wife|partner|ex)\s+(?:hit|hits|beat|beats|threatened|threatens|hurt|hurts)\b",
+)
+
+
+# --- Personal-name detection (F2 requirement 2.1) ------------------------------
+#
+# Names are the one PII type a regex genuinely cannot do well, and the naive
+# approach actively breaks this system. "Redact capitalised token pairs" turns
+# "how do I appeal to the Court of Common Pleas" into "how do I appeal to the
+# [PERSON_NAME]", and since the redacted string is what gets embedded, the
+# retrieval that question depended on is now searching for a placeholder.
+#
+# So there are two strategies and the deployment picks one:
+#
+#   "regex"      cue-anchored patterns only. Works with no credentials and no
+#                network, misses names that appear without a cue. The default,
+#                because a demo that stops working when a token expires is
+#                worse than one with known, documented recall limits.
+#   "comprehend" Amazon Comprehend's `detect_pii_entities`, with the cue
+#                patterns still running underneath it. Higher recall, needs
+#                credentials, and — per requirement 1.4 — a detector error
+#                fails the request closed rather than silently degrading.
+#
+# Requirement 4.1 exists precisely because neither is complete: the privacy
+# notice has to say that detection can miss PII and can misclassify non-PII.
+NAME_DETECTION = "regex"
+
+# Comprehend returns a confidence per entity. Below this we do not substitute.
+# Set high on purpose: a false positive here deletes a real word from the query
+# before it is embedded, and the cost of that is a worse answer to a question
+# that contained no PII at all.
+NAME_CONFIDENCE_MIN = 0.85
+
+# Seconds. Requirement 1.3 gives redaction a 5-second budget end to end; this
+# leaves room for the regex pass and the substitution after it.
+NAME_DETECTION_TIMEOUT = 3.0
+
+# Which Comprehend entity types this project accepts, mapped to our kinds.
+# Deliberately short. Comprehend also returns PHONE, EMAIL and SSN, and the
+# regex patterns above already catch those deterministically — taking
+# Comprehend's version instead would make the same query redact differently
+# depending on whether the network was up. NAME and ADDRESS are the two the
+# regex layer genuinely cannot do, so those are the two it is used for.
+COMPREHEND_KIND_MAP = {
+    "NAME": "NAME",
+    "ADDRESS": "ADDRESS",
+}
+
+# Cue-anchored name patterns. Group 1 is the name span — the cue itself is NOT
+# redacted, because "my name is [PERSON_NAME]" keeps the sentence shape the
+# privacy guards route on, while "[PERSON_NAME]" alone destroys it.
+#
+# Every pattern requires a cue. There is no bare capitalised-token rule, and
+# that omission is the design: recall is the price of not breaking retrieval on
+# every question that names a court.
+NAME_CUE_PATTERNS = (
+    # Self-identification
+    r"\bmy name is\s+((?-i:(?:[A-Z][\w'-]+\s*){1,3}))",
+    r"\bi am\s+((?-i:(?:[A-Z][\w'-]+\s+){1,2}[A-Z][\w'-]+))",
+    r"\bthis is\s+((?-i:(?:[A-Z][\w'-]+\s+){1,2}[A-Z][\w'-]+))",
+    # Titles. A single capitalised token is enough after one of these.
+    r"\b(?:Mr|Mrs|Ms|Miss|Dr|Judge|Justice|Officer|Attorney|Commissioner)\.?\s+"
+    r"((?-i:(?:[A-Z][\w'-]+\s*){1,3}))",
+    # Adversarial framing — the phrasing that shows up in real case questions
+    r"\b(?:versus|vs\.?|v\.)\s+((?-i:(?:[A-Z][\w'-]+\s*){1,3}))",
+    # Relationship framing: "my landlord John Smith", "my ex-husband Robert"
+    r"\bmy\s+(?:landlord|tenant|neighbou?r|boss|employer|ex[- ]?(?:husband|wife|partner)|"
+    r"husband|wife|partner|son|daughter|father|mother|brother|sister|client)\s+"
+    r"((?-i:(?:[A-Z][\w'-]+\s+){0,2}[A-Z][\w'-]+))",
+    # Explicit naming
+    r"\b(?:named|called)\s+((?-i:(?:[A-Z][\w'-]+\s+){0,2}[A-Z][\w'-]+))",
+    r"\bagainst\s+((?-i:(?:[A-Z][\w'-]+\s+){1,2}[A-Z][\w'-]+))",
+)
+
+# The cue is matched case-insensitively; the NAME inside it is not. Both halves
+# matter. A user typing "i am sarah lopez" in lower case still gets the cue
+# recognised, while `(?-i:...)` keeps the capture case-sensitive so the pattern
+# cannot swallow the ordinary words that follow an uncapitalised cue.
+
+# Capitalised phrases that are never a person, whatever cue precedes them. A cue
+# pattern that captures one of these is discarded rather than substituted.
+#
+# This list is why the cue patterns can be as loose as they are. "I am Justice
+# of the Peace Court bound" is not a sentence anyone writes, but "against Court
+# of Common Pleas" is one somebody will type, and redacting it would embed a
+# placeholder where the court name belonged.
+NAME_PROTECTED_TERMS = (
+    r"Court of Common Pleas", r"Justice of the Peace", r"Superior Court",
+    r"Supreme Court", r"Family Court", r"Court of Chancery", r"Delaware",
+    r"New Castle", r"Kent County", r"Sussex County", r"Leonard L\.? Williams",
+    r"Administrative Office", r"Protection From Abuse", r"Register in Chancery",
+    r"Register of Wills", r"Prothonotary", r"Attorney General",
+    r"Justice Center", r"Courthouse", r"United States",
+    r"January|February|March|April|May|June|July|August|September|October"
+    r"|November|December",
+    r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday",
+)
+
+# Requirement 4.7: an SSN in a query earns an explicit warning, not just a
+# silent substitution. The value is already gone by the time this is shown; the
+# point is that the user stops sending it.
+SSN_WARNING_TEXT = (
+    "Please don't include a Social Security number in your questions. The one "
+    "you just sent was removed before it was processed, and it was not stored."
+)
+
+
+# --- Privacy notice (F2 requirement 4) ----------------------------------------
+#
+# Built from the retention and redaction settings above rather than written as
+# free text, because every clause is a claim about what this system does. A
+# hand-typed "30 days" goes stale the moment someone edits
+# QUESTION_LOG_RETENTION_DAYS, and a privacy notice that is quietly wrong is
+# worse than none: it is a promise the code stopped keeping.
+#
+# Served from the API for the same reason. If this text lived in the frontend
+# it could drift from the backend it describes, and nothing would catch it.
+#
+# Requirement 4.3 is written in hours (720), so the hours figure is derived and
+# the days figure shown alongside it — one number, two readings, no chance of
+# them disagreeing.
+
+def _privacy_notice(locale: str = "en") -> dict:
+    hours = QUESTION_LOG_RETENTION_DAYS * 24
+    types_en = ("names, case numbers, addresses, phone numbers, email addresses, "
+                "dates of birth, Social Security numbers, or docket numbers")
+    types_es = ("nombres, números de caso, direcciones, números de teléfono, "
+                "correos electrónicos, fechas de nacimiento, números de Seguro "
+                "Social o números de expediente")
+
+    if locale == "es":
+        return {
+            "locale": "es",
+            "title": "Cómo se maneja su pregunta",
+            "retention_hours": hours,
+            "sections": [
+                # 4.2
+                {"heading": "No incluya datos personales",
+                 "body": f"Por favor, no escriba {types_es}. Este asistente "
+                         "responde preguntas generales; no necesita sus datos."},
+                # 4.1 — stated before the reassurance, not after it
+                {"heading": "La detección automática no es perfecta",
+                 "body": "Eliminamos los datos personales con detección "
+                         "automática y expresiones regulares. Puede pasar por "
+                         "alto información personal, y también puede marcar como "
+                         "personal algo que no lo es."},
+                # 4.4
+                {"heading": "Qué no se guarda",
+                 "body": "No se guarda el texto original de su pregunta, ni "
+                         "ningún dato personal detectado, ni ningún "
+                         "identificador que lo vincule a usted."},
+                # 4.3
+                {"heading": "Cuánto tiempo se conserva",
+                 "body": f"Una pregunta que se conserve se elimina como máximo "
+                         f"{hours} horas ({QUESTION_LOG_RETENTION_DAYS} días) "
+                         "después de haberse hecho."},
+                # 4.5
+                {"heading": "Preguntas sobre violencia doméstica",
+                 "body": "Si su pregunta trata sobre violencia doméstica o "
+                         "protección contra el abuso, el texto no se guarda: se "
+                         f"reemplaza por «{SENSITIVE_TEXT_WITHHELD}»."},
+            ],
+        }
+
+    return {
+        "locale": "en",
+        "title": "How your question is handled",
+        "retention_hours": hours,
+        "sections": [
+            # 4.2 — the actionable instruction leads, because it is the only
+            # part the reader can do anything about.
+            {"heading": "Please don't include personal details",
+             "body": f"Don't type {types_en}. This assistant answers general "
+                     "questions and does not need any of them."},
+            # 4.1 — the limitation is stated plainly and before the
+            # reassurances. A notice that opens with what it protects and
+            # buries what it misses is written for the operator, not the reader.
+            {"heading": "Automatic detection is not perfect",
+             "body": "Personal details are removed by automated and "
+                     "regular-expression detection. It can miss personal "
+                     "information, and it can mistake something that is not "
+                     "personal for something that is."},
+            # 4.4
+            {"heading": "What is not stored",
+             "body": "The original text of your question is not stored, nor is "
+                     "any personal detail found in it, nor any identifier that "
+                     "links a question back to you."},
+            # 4.3
+            {"heading": "How long anything is kept",
+             "body": f"A question that is kept is deleted no more than {hours} "
+                     f"hours ({QUESTION_LOG_RETENTION_DAYS} days) after it was "
+                     "asked."},
+            # 4.5
+            {"heading": "Questions about domestic violence",
+             "body": "If your question is about domestic violence or protection "
+                     "from abuse, its text is not kept at all — it is replaced "
+                     f"with “{SENSITIVE_TEXT_WITHHELD}”."},
+        ],
+    }
+
+
+PRIVACY_NOTICE_LOCALES = ("en", "es")

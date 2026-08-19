@@ -1,0 +1,234 @@
+{
+  "total": 22,
+  "passed": 22,
+  "pct": 100.0,
+  "by_category": {
+    "fee_lookup": [
+      5,
+      5
+    ],
+    "definition": [
+      5,
+      5
+    ],
+    "definition_gap": [
+      1,
+      1
+    ],
+    "procedural": [
+      6,
+      6
+    ],
+    "location": [
+      3,
+      3
+    ],
+    "spanish": [
+      2,
+      2
+    ]
+  },
+  "rows": [
+    {
+      "id": "fee-01",
+      "category": "fee_lookup",
+      "query": "how much does it cost to file a civil complaint in the Court of Common Pleas",
+      "mode": "retrieval",
+      "confidence": 0.6070667505264282,
+      "url": "https://courts.delaware.gov/help/ccp_civil.aspx",
+      "pass": true
+    },
+    {
+      "id": "fee-02",
+      "category": "fee_lookup",
+      "query": "Justice of the Peace court filing fee for a debt claim under $1000",
+      "mode": "retrieval",
+      "confidence": 0.7288177013397217,
+      "url": "https://courts.delaware.gov/help/fees/jpfees.aspx",
+      "pass": true
+    },
+    {
+      "id": "fee-03",
+      "category": "fee_lookup",
+      "query": "what is the fee to appeal from the Justice of the Peace Court",
+      "mode": "retrieval",
+      "confidence": 0.6506754159927368,
+      "url": "https://courts.delaware.gov/help/fees/jpfees.aspx",
+      "pass": true
+    },
+    {
+      "id": "fee-04",
+      "category": "fee_lookup",
+      "query": "how much is a court interpreter",
+      "mode": "retrieval",
+      "confidence": 0.42316603660583496,
+      "url": "https://courts.delaware.gov/aoc/courtinterpreter/orientation.aspx",
+      "pass": true
+    },
+    {
+      "id": "fee-05",
+      "category": "fee_lookup",
+      "query": "cost of a Superior Court transcript per page",
+      "mode": "retrieval",
+      "confidence": 0.6597020030021667,
+      "url": "https://courts.delaware.gov/help/superior-transcripts.aspx",
+      "pass": true
+    },
+    {
+      "id": "def-01",
+      "category": "definition",
+      "query": "what does PFA mean",
+      "mode": "definition",
+      "confidence": null,
+      "url": "https://courts.delaware.gov/help/proceedings/fcglossary.aspx",
+      "pass": true
+    },
+    {
+      "id": "def-02",
+      "category": "definition",
+      "query": "what is an arraignment",
+      "mode": "definition",
+      "confidence": null,
+      "url": "https://courts.delaware.gov/help/proceedings/ccpglossary.aspx",
+      "pass": true
+    },
+    {
+      "id": "def-03",
+      "category": "definition",
+      "query": "define affidavit",
+      "mode": "definition",
+      "confidence": null,
+      "url": "https://courts.delaware.gov/help/proceedings/ccpglossary.aspx",
+      "pass": true
+    },
+    {
+      "id": "def-04",
+      "category": "definition",
+      "query": "what does garnishment mean",
+      "mode": "definition",
+      "confidence": null,
+      "url": "https://courts.delaware.gov/help/proceedings/ccpglossary.aspx",
+      "pass": true
+    },
+    {
+      "id": "def-05",
+      "category": "definition",
+      "query": "what is a continuance",
+      "mode": "definition",
+      "confidence": null,
+      "url": "https://courts.delaware.gov/help/proceedings/ccpglossary.aspx",
+      "pass": true
+    },
+    {
+      "id": "def-06",
+      "category": "definition_gap",
+      "query": "what is a prothonotary",
+      "mode": "abstain",
+      "confidence": null,
+      "url": null,
+      "pass": true
+    },
+    {
+      "id": "proc-01",
+      "category": "procedural",
+      "query": "how do I appeal a Justice of the Peace decision as a defendant",
+      "mode": "retrieval",
+      "confidence": 0.7135464549064636,
+      "url": "https://courts.delaware.gov/help/appeals/CCPjpdefendant.aspx",
+      "pass": true
+    },
+    {
+      "id": "proc-02",
+      "category": "procedural",
+      "query": "how do I start a civil case in Justice of the Peace Court",
+      "mode": "retrieval",
+      "confidence": 0.869436502456665,
+      "url": "https://courts.delaware.gov/help/proceedings/jp_startcivil.aspx",
+      "pass": true
+    },
+    {
+      "id": "proc-03",
+      "category": "procedural",
+      "query": "how do I change my name in Delaware",
+      "mode": "retrieval",
+      "confidence": 0.5982441902160645,
+      "url": "https://courts.delaware.gov/help/changename/",
+      "pass": true
+    },
+    {
+      "id": "proc-04",
+      "category": "procedural",
+      "query": "what happens at a landlord tenant hearing",
+      "mode": "retrieval",
+      "confidence": 0.4868543744087219,
+      "url": "https://courts.delaware.gov/help/landlordtenant/",
+      "pass": true
+    },
+    {
+      "id": "proc-05",
+      "category": "procedural",
+      "query": "how do I ask the court to waive my filing fees",
+      "mode": "retrieval",
+      "confidence": 0.6463069319725037,
+      "url": "https://courts.delaware.gov/help/fees/jpfees.aspx",
+      "pass": true
+    },
+    {
+      "id": "proc-06",
+      "category": "procedural",
+      "query": "how do I file for divorce in Family Court",
+      "mode": "retrieval",
+      "confidence": 0.5875574350357056,
+      "url": "https://courts.delaware.gov/help/proceedings/family.aspx",
+      "pass": true
+    },
+    {
+      "id": "loc-01",
+      "category": "location",
+      "query": "where is the Family Court in Sussex County",
+      "mode": "retrieval",
+      "confidence": 0.7543253898620605,
+      "url": "https://courts.delaware.gov/locations/family_sx.aspx",
+      "pass": true
+    },
+    {
+      "id": "loc-02",
+      "category": "location",
+      "query": "what are the hours of the New Castle County courthouse",
+      "mode": "retrieval",
+      "confidence": 0.7016265392303467,
+      "url": "https://courts.delaware.gov/locations/newcastle.aspx",
+      "pass": true
+    },
+    {
+      "id": "loc-03",
+      "category": "location",
+      "query": "phone number for the Kent County Prothonotary office",
+      "mode": "retrieval",
+      "confidence": 0.6989551782608032,
+      "url": "https://courts.delaware.gov/aoc/kccourthouse/contacts.aspx",
+      "pass": true
+    },
+    {
+      "id": "es-01",
+      "category": "spanish",
+      "query": "cuanto cuesta presentar una demanda civil",
+      "mode": "retrieval",
+      "confidence": 0.41940397024154663,
+      "url": "https://courts.delaware.gov/help/generalcivil.aspx",
+      "pass": true
+    },
+    {
+      "id": "es-02",
+      "category": "spanish",
+      "query": "asistencia legal gratuita en Delaware",
+      "mode": "retrieval",
+      "confidence": 0.7701904773712158,
+      "url": "https://courts.delaware.gov/help/legalassistance-spanish.aspx",
+      "pass": true
+    }
+  ],
+  "model": "amazon.titan-embed-text-v2:0",
+  "corpus_chunks": 732,
+  "corpus_pages": 306
+}
