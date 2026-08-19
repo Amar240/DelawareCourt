@@ -23,6 +23,8 @@ Config is environment-driven, all optional:
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -31,6 +33,7 @@ import numpy as np
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from guardrails import retention
 from guardrails.pipeline import guarded_answer
 from ingest.config import CORPUS_PATH, GLOSSARY_PATH, VECTORS_PATH
 
@@ -41,7 +44,34 @@ from .schemas import HealthResponse, QueryRequest, QueryResponse
 logging.basicConfig(level=os.environ.get("API_LOG_LEVEL", "INFO"))
 logger = logging.getLogger("api")
 
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Enforce the retention window, at startup and then daily.
+
+    Without this the privacy notice is inaccurate: it tells the user a question
+    is deleted no more than 720 hours after it was asked, and until this hook
+    existed nothing called `purge_expired()` outside the tests.
+
+    The startup sweep is synchronous and runs before the first request is
+    served, so a container coming back after a long outage does not serve
+    expired records in the meantime. The background task covers the case a
+    startup-only sweep misses entirely: a server that stays up for months.
+
+    Neither can prevent the app from starting. A retention window measured in
+    weeks is not worth taking a public self-help service offline for.
+    """
+    retention.sweep()
+    task = asyncio.create_task(retention.sweep_forever())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Delaware Courts Self-Help Lookup",
     description=(
         "Guardrailed API over ingest.lookup.answer(): exact glossary "

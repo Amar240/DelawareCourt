@@ -57,6 +57,9 @@ build:  ## Build the frontend for production
 health:  ## Ask the running API whether its artifacts are healthy
 	@curl -s http://$(HOST):$(PORT)/health | $(PY) -m json.tool
 
+purge:  ## Delete question-log and content-gap records past their retention window
+	@$(PY) -c "from guardrails import retention; import json; print(json.dumps(retention.sweep(), indent=2))"
+
 # --- aws ---------------------------------------------------------------------
 
 aws-check:  ## Verify credentials are live and show which embedding model is selected
