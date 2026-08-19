@@ -18,8 +18,14 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# Anchored to the repo root with a leading slash, and that slash is load-bearing.
+# These come from GitHub's stock Python .gitignore, where they mean setuptools'
+# root-level build artifacts. Written bare, git matches them at ANY depth — so
+# `lib/` was silently excluding all eleven files of `frontend/src/lib/`
+# (api.ts, modes.ts, i18n.ts, utils.ts and the rest). The frontend does not
+# build without them, so a fresh clone of this repo could not produce the UI.
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -250,3 +256,11 @@ Docs/DEMO_SCRIPT.md
 Docs/STAGE1_REPORT.md
 Docs/STAGE2_REPORT.md
 Docs/kb_resources.json
+
+# Question log (F3). Real questions people asked — redacted, but not committed:
+# a git history is permanent and world-readable once pushed, which is the
+# opposite of a 30-day retention window. The directory is created on first write.
+data/logs/
+
+# Scratch: the Cowork bridge cannot delete files, only move them here.
+_to_delete/
