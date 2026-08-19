@@ -1,0 +1,40 @@
+# Build context hygiene. The repo carries ~20 MB of raw HTML and working output
+# that must never reach the image or the layer cache.
+
+.git
+.github
+**/__pycache__
+*.pyc
+.pytest_cache
+.venv
+venv
+
+# Node modules are installed inside the build stage by `npm ci`; copying the host's
+# would break on a different platform and bloat the context.
+frontend/node_modules
+frontend/dist
+
+# Working output from the corpus rebuild: raw HTML, S3-shaped tree, reports.
+stage1-rebuild
+pipeline/out
+
+# Source material and docs — not needed at runtime.
+Docs
+NOTES.md
+eval
+scripts
+tests
+
+# Data: only the three artifacts the runtime reads are COPYed explicitly in the
+# Dockerfile. Everything else in data/ (cache, backups, reports) stays out.
+data/cache
+data/_backup_pre_rebuild
+data/assigned_urls.txt
+data/ingest_report.md
+data/broken_links.csv
+indu.jsonl
+
+# Credentials must never enter a build context.
+.env
+.aws
+*.pem

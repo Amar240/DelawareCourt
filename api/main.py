@@ -87,6 +87,22 @@ def query(payload: QueryRequest, request: Request) -> QueryResponse:
     return QueryResponse(**result.to_dict())
 
 
+@app.post("/api/query", response_model=QueryResponse, include_in_schema=False)
+def query_api_alias(payload: QueryRequest, request: Request) -> QueryResponse:
+    """Same handler, `/api`-prefixed.
+
+    In development Vite proxies `/api/*` here and strips the prefix, so the
+    frontend's `/api/query` arrives as `/query`. In production this app serves
+    the frontend itself from the same origin, there is no proxy, and
+    `/api/query` arrives verbatim.
+
+    Registering both paths means one frontend build works in both places and
+    `lib/api.ts` needs no environment-dependent base URL. Hidden from the
+    OpenAPI schema so the docs show one canonical route rather than two.
+    """
+    return query(payload, request)
+
+
 def _safe_line_count(path: str) -> "int | None":
     """Count non-blank lines in a JSONL file without the fatal loaders in `ingest.store`.
 
@@ -180,4 +196,44 @@ def health() -> HealthResponse:
             if healthy
             else "corpus/vector artifacts missing, empty, or misaligned; see counts above"
         ),
+    )
+
+
+@app.get("/api/health", response_model=HealthResponse, include_in_schema=False)
+def health_api_alias() -> HealthResponse:
+    """`/api`-prefixed alias of `/health`. See `query_api_alias` for why."""
+    return health()
+
+
+# --- Frontend ----------------------------------------------------------------
+#
+# In production the built React app is served by this same process, from the same
+# origin. That removes CORS from the picture entirely rather than configuring it:
+# there is no cross-origin request to permit, so the permissive `*` default above
+# stops mattering once UI_DIST_DIR is present.
+#
+# Mounted LAST and deliberately so. A mount at "/" swallows every path beneath
+# it, so registering it before /query and /health would shadow the API. Starlette
+# matches routes in registration order.
+#
+# `html=True` serves index.html for directory requests, which is what a
+# single-page app needs on a cold load of "/".
+#
+# Absent in development: `npm run dev` serves the UI on :5173 and proxies /api
+# here, so there is nothing to mount and the block is skipped.
+_UI_DIST = os.environ.get(
+    "UI_DIST_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                 "frontend", "dist"),
+)
+
+if os.path.isdir(_UI_DIST) and os.path.isfile(os.path.join(_UI_DIST, "index.html")):
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=_UI_DIST, html=True), name="ui")
+    logger.info("serving frontend from %s", _UI_DIST)
+else:
+    logger.info(
+        "no frontend build at %s; API-only mode (run `npm run build` to bundle the UI)",
+        _UI_DIST,
     )

@@ -1,0 +1,22 @@
+# Runtime dependencies for the deployed container — the read-only answer path only.
+#
+# Deliberately NOT requirements.txt. That file pins the ingestion pipeline
+# (requests, trafilatura, lxml, tiktoken, beautifulsoup4) which runs offline to
+# build the corpus. `ingest.lookup` — the only ingest module the API touches —
+# imports embedder, store, config and models, so the container needs boto3 and
+# numpy and nothing else from that stack. Installing the crawl dependencies here
+# would roughly triple the image for code the container never executes.
+
+# API layer
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+pydantic>=2.6.0
+
+# ingest.store — cosine search over vectors.npy
+numpy>=1.26.0
+
+# ingest.embedder — Bedrock query embedding
+boto3>=1.34.0
+# botocore's login credential provider needs the awscrt-backed signer; without
+# this extra, the first AWS call raises MissingDependencyException.
+botocore[crt]>=1.34.0
