@@ -19,6 +19,7 @@ from .config import (
     EMBED_CONCURRENCY,
     EMBED_FAILURE_ABORT_RATIO,
     EMBED_MAX_RETRIES,
+    PREFERRED_EMBEDDING_MODEL_ID,
 )
 from .models import Chunk, RunContext
 
@@ -252,7 +253,31 @@ def discover_model(client=None) -> str:
             f"Bedrock console, then re-run."
         )
 
-    model_id = active[0]["modelId"]
+    # A pinned preference wins over catalogue order, but only if this account can
+    # actually invoke it — the pin narrows a choice, it never widens one. Every
+    # filter above still applies, so a pinned model that is LEGACY, absent, or
+    # INFERENCE_PROFILE-only is simply not in `active` and is ignored here.
+    #
+    # Without this, selection is `active[0]`: whichever model Bedrock happens to
+    # list first. That is how this corpus came to be embedded with the 2023 g1
+    # model rather than Titan v2 — an ordering accident, not a decision. Pinning
+    # also keeps retrieval reproducible if AWS reorders the catalogue.
+    model_id = None
+    if PREFERRED_EMBEDDING_MODEL_ID:
+        for summary in active:
+            if summary["modelId"] == PREFERRED_EMBEDDING_MODEL_ID:
+                model_id = summary["modelId"]
+                break
+        else:
+            print(
+                f"[embed] pinned model {PREFERRED_EMBEDDING_MODEL_ID!r} is not "
+                f"invocable in this account; falling back to discovery order.",
+                file=sys.stderr,
+            )
+
+    if model_id is None:
+        model_id = active[0]["modelId"]
+
     _resolved_model_id = model_id
     print(f"[embed] using embedding model {model_id} in {AWS_REGION}")
     return model_id

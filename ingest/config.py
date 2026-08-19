@@ -47,6 +47,25 @@ TIKTOKEN_ENCODING = "cl100k_base"
 AWS_REGION = "us-west-2"
 AWS_TAG = {"team": "402"}
 
+# Preferred embedding model — pinned, not discovered.
+#
+# `discover_model()` returns the first ACTIVE + ON_DEMAND model Bedrock reports,
+# and Bedrock lists `amazon.titan-embed-g1-text-02` (2023, 1536-dim) ahead of
+# `amazon.titan-embed-text-v2:0` (1024-dim). Nothing selected g1 on merit — it
+# sorts first, so the original corpus was embedded with it by alphabetical
+# accident rather than by a decision anyone made.
+#
+# Pinning also makes a run reproducible: retrieval quality must not silently
+# change because AWS reordered a catalogue response between two runs.
+#
+# This is a *preference*, not a requirement. If the pinned id is not among the
+# models this account can actually invoke on demand, discovery falls back to its
+# normal first-available behaviour rather than failing the run — so a different
+# account, region, or model-access grant still works untouched.
+#
+# Set to None to restore pure discovery.
+PREFERRED_EMBEDDING_MODEL_ID = "amazon.titan-embed-text-v2:0"
+
 # Embedding (no rate limit — RATE_LIMIT_SECONDS does not apply to AWS calls)
 EMBED_CONCURRENCY = 8            # default max in-flight Bedrock requests
 EMBED_BACKOFF_BASE = 2           # per-request backoff on throttling: 2, 4, 8
