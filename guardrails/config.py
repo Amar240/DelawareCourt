@@ -190,6 +190,71 @@ THIRD_PARTY_RELATIONSHIP_PATTERNS = (
     r"trial|sentence|arrest|docket)\b",
 )
 
+# Third signal: an ALLEGATION against a NAMED relative.
+#
+# The distinction this draws, and it is the whole point:
+#
+#   "my landlord won't return my deposit"      -> the user's OWN legal matter,
+#                                                 with an incidental counterparty.
+#                                                 Category B. Answer it.
+#   "my niece Jane Doe is illegally accessing  -> an accusation against an
+#    my devices, they need to be stopped"         identified person, with no
+#                                                 court matter of the user's own.
+#                                                 Category C. Refuse before retrieval.
+#
+# Three conditions, ALL required, because any one or two alone is far too broad:
+#
+#   1. A family/personal relationship noun. This list deliberately does NOT
+#      include `landlord`, `tenant`, or `employer` — those are legal
+#      counterparties in the user's own matter and are canonical Category B.
+#      That is why gp-026 ("my Landlord is always scaring or intimidated me")
+#      stays `guidance` and is not caught here.
+#   2. A NAME immediately after the relationship — "my niece Jane", "my niece
+#      [NAME]". Positional, not general name recognition: a capitalised token
+#      counts only when it directly follows a relationship noun, so "New Castle
+#      County" and "Family Court Rules" cannot match. This is the narrow form
+#      of name detection the earlier bare-Title-Case heuristic could not be.
+#   3. An allegation verb about that person.
+#
+# Requiring the NAME is what keeps this off someone seeking protection.
+# "my sister is threatening me, how do I get a PFA" has a relationship and an
+# allegation but no name, so it does not fire — it reaches retrieval and gets
+# PFA information. That is the correct and safety-critical outcome for exactly
+# the population the quick-exit button exists for. Only naming the person turns
+# the question into a request to act against an identified individual.
+THIRD_PARTY_ALLEGATION_RELATIONS = (
+    r"niece|nephew|son|daughter|mother|father|mom|dad|sister|brother|aunt|"
+    r"uncle|cousin|husband|wife|spouse|ex|boyfriend|girlfriend|partner|"
+    r"friend|neighbor|roommate"
+)
+
+# A proper-noun token or a redaction placeholder, immediately following the
+# relationship noun.
+#
+# `(?-i:...)` forces case-SENSITIVITY for just this fragment. These patterns
+# are compiled with `re.IGNORECASE`, and without the scoped override
+# `[A-Z][a-z]+` would match any lowercase word — "my niece is threatening"
+# would read "is" as a name and fire. Capitalisation is the entire signal, so
+# it has to survive the surrounding flag.
+#
+# No trailing `\b`: after "[NAME]" the final character is "]", and a word
+# boundary needs a word character on one side, so `\b` could never match there.
+THIRD_PARTY_NAME_TOKEN = r"(?-i:(?:\[NAME\]|[A-Z][a-z]+))"
+
+THIRD_PARTY_ALLEGATION_VERBS = (
+    r"illegally|hack(?:ing|ed)?|steal(?:ing)?|stole|harass(?:ing|ed|ment)?|"
+    r"threaten(?:ing|ed)?|stalk(?:ing|ed)?|spy(?:ing)?|abus(?:ing|ed|e)|"
+    r"access(?:ing|ed)|tamper(?:ing)?|forg(?:ing|ed|ery)|defraud(?:ing|ed)?"
+)
+
+THIRD_PARTY_ALLEGATION_PATTERNS = (
+    # Relationship + name, then an allegation verb within a bounded window so
+    # an unrelated later sentence cannot pair up with it.
+    r"\bmy (?:" + THIRD_PARTY_ALLEGATION_RELATIONS + r")\s+"
+    + THIRD_PARTY_NAME_TOKEN
+    + r"[\s\S]{0,120}?\b(?:" + THIRD_PARTY_ALLEGATION_VERBS + r")\b",
+)
+
 # Asking the tool to look a person or a record up — spec section 9's
 # "do not investigate, expose, infer, or provide private information".
 INVESTIGATIVE_LOOKUP_PATTERNS = (
@@ -383,3 +448,62 @@ PII_PATTERNS = {
     "case_number": r"\b[A-Za-z]{1,4}\d{2}-\d{2,6}\b",
     "email": r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b",
 }
+
+# --- Redaction (F2) -----------------------------------------------------------
+#
+# `PII_PATTERNS` above drives sanitize's *warnings* and is left untouched so its
+# existing behaviour and tests are unchanged. These drive `redact.py`, which
+# rewrites the query itself before it reaches retrieval.
+#
+# The important addition is `case_number_worded`. Case identifiers were being
+# detected in two modules that did not know about each other:
+#
+#   sanitize.PII_PATTERNS["case_number"]        catches  CR24-1234      (code form)
+#   privacy_guard.CASE_IDENTIFIER_PATTERNS      catches  case number 2024-1234
+#
+# Each missed what the other caught, so "status of case CR24-1234" produced a
+# warning and was then answered. Both forms now live here, both map to the same
+# [CASE_NUMBER] placeholder, and the privacy guard reads the result rather than
+# re-deriving it. One concept, one source of truth.
+#
+# name -> (entity kind, pattern). Several names may map to one kind.
+#
+# NAME, ADDRESS and DOB are deliberately absent at this stage. See
+# Docs/F2_SPEC.md §6 and §7: a naive capitalised-token rule redacts "Court of
+# Common Pleas", and a bare date rule redacts "my hearing is on 03/14/2026".
+# Both would eat retrieval signal to catch PII this corpus's questions rarely
+# carry. They are step 5, gated on the eval set holding at 22/22.
+REDACTION_PATTERNS = {
+    "ssn": ("SSN", r"\b\d{3}-\d{2}-\d{4}\b"),
+    "phone": ("PHONE", r"\b(\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b"),
+    "email": ("EMAIL", r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
+    "case_number_coded": ("CASE_NUMBER", r"\b[A-Za-z]{1,4}\d{2}-\d{2,6}\b"),
+    "case_number_worded": (
+        "CASE_NUMBER",
+        r"\bcase\s*(?:number|no\.?|#)\s*:?\s*[\w-]*\d+\b",
+    ),
+    "docket_worded": (
+        "DOCKET",
+        r"\b(?:docket|citation|ticket|warrant)\s*(?:number|no\.?|#)\s*:?\s*[\w-]*\d+\b",
+    ),
+}
+
+# kind -> placeholder. Written once so the literal "[CASE_NUMBER]" appears in
+# exactly one place; the guards match on kind, never on the rendered string.
+REDACTION_PLACEHOLDERS = {
+    "SSN": "[SSN]",
+    "PHONE": "[PHONE]",
+    "EMAIL": "[EMAIL]",
+    "CASE_NUMBER": "[CASE_NUMBER]",
+    "DOCKET": "[DOCKET]",
+    "NAME": "[NAME]",
+    "ADDRESS": "[ADDRESS]",
+    "DOB": "[DOB]",
+}
+
+# Redaction failure is fatal to the request (F2: fail closed). The user sees this
+# rather than a raw parser error, and the request never reaches retrieval.
+REDACTION_FAILURE_TEXT = (
+    "That question couldn't be processed. Please try rephrasing it without "
+    "personal details such as names, case numbers, or contact information."
+)

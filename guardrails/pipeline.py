@@ -56,7 +56,7 @@ from urllib.parse import unquote, urlparse
 
 from ingest import lookup as ingest_lookup
 
-from . import conversation, privacy_guard, ratelimit, scope_guard
+from . import conversation, privacy_guard, ratelimit, redact, scope_guard
 from .config import (
     CASE_SPECIFIC_REFUSAL_TEXT,
     TOPIC_COURT_FALLBACK,
@@ -64,10 +64,11 @@ from .config import (
     ESCALATION_ABSTAIN,
     ESCALATION_REFUSAL,
     GROUNDING_MIN_CONFIDENCE,
+    REDACTION_FAILURE_TEXT,
     REFUSAL_TEXT,
 )
 from .grounding import enforce_grounding
-from .sanitize import redact_for_logging, sanitize
+from .sanitize import sanitize
 from .summarize import summarize_for_display
 
 logger = logging.getLogger("guardrails")
@@ -214,10 +215,42 @@ def guarded_answer(
             [],
         )
 
+    # --- PII redaction (F2) --------------------------------------------------
+    # Everything below this point sees `query_text`, never `clean.text`. That
+    # single substitution is the whole guarantee: the embedding model cannot
+    # receive a case number, phone number, email address, or SSN, because the
+    # only string ever handed to `answer_fn` is the redacted one.
+    #
+    # Before this, redaction existed but applied only to the log line, so any
+    # query that tripped no guard was embedded verbatim — "how do I file for
+    # divorce, my number is 302-555-1234" is not third-party, not case-specific,
+    # and not advice-shaped, so the phone number went to Bedrock.
+    #
+    # Placeholders are typed rather than deleted because the shape of the
+    # question is what routes it: "who posted bail for [NAME]" still matches the
+    # investigative patterns, where a deletion would destroy that signal.
+    #
+    # Fail closed. A detector error rejects the request rather than passing the
+    # raw text through — a half-redacted query is worse than a refused one,
+    # because it looks safe.
+    redacted = redact.redact(clean.text)
+    if not redacted.ok:
+        logger.error(
+            "guardrail: redaction failed (%s) for client_id=%s",
+            redacted.error,
+            client_id,
+        )
+        return _blocked("blocked_input", REDACTION_FAILURE_TEXT, clean.warnings)
+
+    query_text = redacted.text
+    entity_kinds = redact.kinds(redacted)
+
+    # Already redacted, so no second pass is needed on the way to the log.
     logger.info(
-        "guardrail: query from client_id=%s: %r%s",
+        "guardrail: query from client_id=%s: %r [pii: %s]%s",
         client_id,
-        redact_for_logging(clean.text),
+        query_text,
+        redact.summary(redacted),
         f" [warnings: {', '.join(clean.warnings)}]" if clean.warnings else "",
     )
 
@@ -226,7 +259,7 @@ def guarded_answer(
     # content guard below because a greeting is not a Delaware Courts request
     # at all — routing "hello" through the advice or privacy patterns would be
     # asking the wrong question of it.
-    small_talk = conversation.check_small_talk(clean.text)
+    small_talk = conversation.check_small_talk(query_text)
     if small_talk.matched:
         logger.info(
             "guardrail: small talk (%s) for client_id=%s", small_talk.trigger, client_id
@@ -253,7 +286,7 @@ def guarded_answer(
     # "the relevant court" would be a small version of the investigation spec
     # section 9 prohibits, and the fixed response text makes no claim to have
     # searched anything (spec section 8's forbidden phrasings).
-    third_party = privacy_guard.check_third_party(clean.text)
+    third_party = privacy_guard.check_third_party(query_text)
     if third_party.blocked:
         logger.info(
             "guardrail: third-party privacy block for client_id=%s (%s)",
@@ -262,7 +295,7 @@ def guarded_answer(
         )
         return _blocked("refusal", CASE_SPECIFIC_REFUSAL_TEXT, clean.warnings)
 
-    case_specific = privacy_guard.check_case_specific(clean.text)
+    case_specific = privacy_guard.check_case_specific(query_text, entity_kinds=entity_kinds)
     if case_specific.blocked:
         logger.info(
             "guardrail: case-specific block for client_id=%s (%s)",
@@ -282,10 +315,10 @@ def guarded_answer(
     # path would, and the response is decided by what comes back. `answer_fn`
     # is still called at most once per query either way — this branch and the
     # normal path below are mutually exclusive.
-    scope = scope_guard.check_scope(clean.text)
+    scope = scope_guard.check_scope(query_text)
 
     try:
-        raw_result = answer_fn(clean.text, top_k=top_k)
+        raw_result = answer_fn(query_text, top_k=top_k)
     except SystemExit as exc:
         # `lookup.answer()` calls into `ingest.embedder` / `ingest.store`, both
         # of which treat a structural problem (no Bedrock embedding model
@@ -361,7 +394,7 @@ def guarded_answer(
     # in half. Extractive: `summarize_for_display` only ever re-emits
     # sentences already present in the chunk (see summarize.py).
     if mode == "retrieval":
-        text = summarize_for_display(clean.text, text)
+        text = summarize_for_display(query_text, text)
 
     disclaimer = DISCLAIMER_TEXT if mode in _DISCLAIMED_MODES else None
 
